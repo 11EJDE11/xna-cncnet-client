@@ -153,16 +153,17 @@ namespace DTAClient.DXGUI.Multiplayer
             lbGameList.PanelBackgroundDrawMode = PanelBackgroundImageDrawMode.STRETCHED;
             lbGameList.BackgroundTexture = AssetLoader.CreateTexture(new Color(0, 0, 0, 128), 1, 1);
             lbGameList.DoubleLeftClick += LbGameList_DoubleLeftClick;
-            lbGameList.AllowMultiLineItems = false;
 
-            var lbPlayerList = new XNAListBox(WindowManager);
+            var lbPlayerList = new XNATemplatedListBox(WindowManager);
             lbPlayerList.Name = "lbPlayerList";
+            lbPlayerList.FieldProvider = new LANLobbyUserFieldProvider();
+            lbPlayerList.DefaultItemTemplate = DefaultTemplates.Load("LANPlayerListDefault.ini", "LANPlayerListDefaultRow");
             lbPlayerList.ClientRectangle = new Rectangle(Width - 202,
                 lbGameList.Y, 190,
                 lbGameList.Height);
             lbPlayerList.PanelBackgroundDrawMode = PanelBackgroundImageDrawMode.STRETCHED;
             lbPlayerList.BackgroundTexture = AssetLoader.CreateTexture(new Color(0, 0, 0, 128), 1, 1);
-            lbPlayerList.LineHeight = 16;
+            lbPlayerList.ItemHeight = 16;
 
             lbChatMessages = new ChatListBox(WindowManager);
             lbChatMessages.Name = "lbChatMessages";

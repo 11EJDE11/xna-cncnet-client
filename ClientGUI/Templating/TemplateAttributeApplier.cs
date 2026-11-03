@@ -1,0 +1,265 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+using ClientCore.Extensions;
+
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+
+using Rampastring.Tools;
+using Rampastring.XNAUI;
+using Rampastring.XNAUI.XNAControls;
+
+namespace ClientGUI.Templating;
+
+/// <summary>
+/// Applies evaluated template bindings to controls.
+/// <para>
+/// Bound values have already been through translation when the template was parsed, so they
+/// must not be routed through <see cref="XNAControl.ParseINIAttribute"/> for the attributes that
+/// <see cref="TranslationINIParser"/> intercepts: it would look the substituted text up as a
+/// translation key and could replace it with a translated template string. Those attributes are
+/// therefore set here directly, mirroring the parser's semantics; everything else goes through
+/// the regular INI attribute path of the control.
+/// </para>
+/// </summary>
+public static class TemplateAttributeApplier
+{
+    private delegate bool TextureTargetSetter(XNAControl control, object? value);
+
+    private static readonly Dictionary<string, TextureTargetSetter> textureTargets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["BackgroundTexture"] = (control, value) => SetTexture(control as XNAPanel, value, (panel, texture) => panel.BackgroundTexture = texture),
+        ["Texture"] = (control, value) => control switch
+        {
+            XNAImage image => SetImageTexture(image, value),
+            XNAIconStrip strip => SetTexture(strip, value, (s, texture) => s.Texture = texture),
+            _ => false
+        },
+        ["FilledTexture"] = (control, value) => SetTexture(control as XNAIconStrip, value, (strip, texture) => strip.FilledTexture = texture),
+        ["PlaceholderTexture"] = (control, value) => SetTexture(control as XNAImage, value, (image, texture) => image.PlaceholderTexture = texture),
+        ["IdleTexture"] = (control, value) => SetTexture(control as XNAButton, value, (button, texture) => button.IdleTexture = texture),
+        ["HoverTexture"] = (control, value) => SetTexture(control as XNAButton, value, (button, texture) => button.HoverTexture = texture),
+    };
+
+    /// <summary>
+    /// Applies a bound attribute value to a control.
+    /// </summary>
+    /// <param name="control">The control.</param>
+    /// <param name="iniFile">The INI file the template was read from.</param>
+    /// <param name="key">The attribute name.</param>
+    /// <param name="value">The evaluated value: text, or a raw field value for single-field bindings.</param>
+    public static void Apply(XNAControl control, IniFile iniFile, string key, object? value)
+    {
+        if (textureTargets.TryGetValue(key, out TextureTargetSetter? setter))
+        {
+            if (IsTextureValue(value))
+            {
+                if (!setter(control, value))
+                {
+                    throw new INIConfigException($"Attribute '{key}' of control '{control.Name}' ({control.GetType().Name}) " +
+                        "cannot take an image value.");
+                }
+
+                return;
+            }
+
+            // A missing image (null field value) clears the target instead of being
+            // parsed as an empty texture name.
+            if (value == null && setter(control, null))
+                return;
+        }
+
+        string text = BindingExpression.FormatValue(value);
+
+        switch (key)
+        {
+            case "Text":
+                control.Text = SafeText(control, text.FromIniString());
+                return;
+            case "Size":
+                string[] size = text.Split(',');
+                control.ClientRectangle = new Rectangle(control.X, control.Y, ParseInt(size[0], key), ParseInt(size[1], key));
+                return;
+            case "Width":
+                control.Width = ParseInt(text, key);
+                return;
+            case "Height":
+                control.Height = ParseInt(text, key);
+                return;
+            case "Location":
+                string[] location = text.Split(',');
+                control.ClientRectangle = new Rectangle(ParseInt(location[0], key), ParseInt(location[1], key), control.Width, control.Height);
+                return;
+            case "X":
+                control.X = ParseInt(text, key);
+                return;
+            case "Y":
+                control.Y = ParseInt(text, key);
+                return;
+            case "DistanceFromRightBorder":
+                if (control.Parent != null)
+                    control.X = control.Parent.Width - control.Width - ParseInt(text, key);
+
+                return;
+            case "DistanceFromBottomBorder":
+                if (control.Parent != null)
+                    control.Y = control.Parent.Height - control.Height - ParseInt(text, key);
+
+                return;
+            case "ToolTip" when control is IToolTipContainer toolTipContainer:
+                toolTipContainer.ToolTipText = text.FromIniString();
+                return;
+            case "Suggestion" when control is XNASuggestionTextBox suggestionTextBox:
+                suggestionTextBox.Suggestion = text.FromIniString();
+                return;
+        }
+
+        control.ParseINIAttribute(iniFile, key, text);
+    }
+
+    /// <summary>
+    /// Returns the attribute names that accept image values (textures and
+    /// <see cref="ThumbnailSource"/> instances) from bindings.
+    /// </summary>
+    public static IEnumerable<string> TextureAttributeNames => textureTargets.Keys;
+
+    /// <summary>
+    /// Whether an attribute takes a comma-separated list of image bindings.
+    /// Such attributes are split at top-level commas before binding and each part may be
+    /// a texture, a list of textures, or an asset file name; empty parts are skipped.
+    /// </summary>
+    public static bool IsListAttribute(string key) => key.Equals("Icons", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Applies a list-valued attribute.
+    /// </summary>
+    /// <param name="control">The control.</param>
+    /// <param name="key">The attribute name.</param>
+    /// <param name="values">The evaluated parts.</param>
+    public static void ApplyList(XNAControl control, string key, IReadOnlyList<object?> values)
+    {
+        if (control is not XNAIconStrip strip)
+            throw new INIConfigException($"Attribute '{key}' is only supported on {nameof(XNAIconStrip)} controls, not on '{control.Name}' ({control.GetType().Name}).");
+
+        var icons = new List<Texture2D>();
+
+        foreach (object? value in values)
+        {
+            switch (value)
+            {
+                case null:
+                    break;
+                case Texture2D texture:
+                    icons.Add(texture);
+                    break;
+                case IReadOnlyList<Texture2D> textures:
+                    icons.AddRange(textures);
+                    break;
+                case ThumbnailSource:
+                    throw new INIConfigException($"Attribute '{key}' of '{control.Name}' cannot show lazily loaded images; use an {nameof(XNAImage)} for those.");
+                case string name:
+                    Texture2D? asset = LoadOptionalAsset(control, name);
+                    if (asset != null)
+                        icons.Add(asset);
+
+                    break;
+                default:
+                    throw new INIConfigException($"Attribute '{key}' of '{control.Name}' received a value of type {value.GetType().Name}, expected images.");
+            }
+        }
+
+        strip.Icons = icons;
+    }
+
+    private static readonly HashSet<string> reportedMissingAssets = new(StringComparer.OrdinalIgnoreCase);
+
+    private static Texture2D? LoadOptionalAsset(XNAControl control, string name)
+    {
+        name = name.Trim();
+
+        if (name.Length == 0)
+            return null;
+
+        if (AssetLoader.AssetExists(name))
+            return AssetLoader.LoadTexture(name);
+
+        lock (reportedMissingAssets)
+        {
+            if (reportedMissingAssets.Add(name))
+                Logger.Log($"Template binding: texture '{name}' for control '{control.Name}' was not found; it is skipped.");
+        }
+
+        return null;
+    }
+
+    private static bool IsTextureValue(object? value)
+        => value is Texture2D || value is ThumbnailSource || value is IReadOnlyList<Texture2D>;
+
+    private static string SafeText(XNAControl control, string text)
+    {
+        // Bound text comes from data (player names, room names) and may contain characters
+        // the font cannot render; replace those like the hand-written list boxes used to.
+        return control switch
+        {
+            XNALabel label => Renderer.GetSafeString(text, label.FontIndex),
+            XNAButton button => Renderer.GetSafeString(text, button.FontIndex),
+            _ => text
+        };
+    }
+
+    private static int ParseInt(string text, string key)
+    {
+        if (!int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int result))
+            throw new INIConfigException($"Attribute '{key}' expects an integer but the bound value was '{text}'.");
+
+        return result;
+    }
+
+    private static bool SetTexture<T>(T? control, object? value, Action<T, Texture2D?> setter) where T : XNAControl
+    {
+        if (control == null)
+            return false;
+
+        switch (value)
+        {
+            case null:
+                setter(control, null);
+                return true;
+            case Texture2D texture:
+                setter(control, texture);
+                return true;
+            case ThumbnailSource source:
+                // Controls without a lazy source resolve the thumbnail once; they pick up a
+                // texture that becomes available later on their next bind.
+                setter(control, source.GetTexture(control.Width, control.Height));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool SetImageTexture(XNAImage image, object? value)
+    {
+        switch (value)
+        {
+            case null:
+                image.Source = null;
+                image.Texture = null;
+                return true;
+            case Texture2D texture:
+                image.Source = null;
+                image.Texture = texture;
+                return true;
+            case ThumbnailSource source:
+                image.Texture = null;
+                image.Source = source;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+}

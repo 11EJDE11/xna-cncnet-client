@@ -113,7 +113,15 @@ namespace DTAClient.Domain.Multiplayer
 
         private readonly IMapPreviewCacheManager mapPreviewCacheManager = new MapPreviewCacheManager(capacity: MapPreviewCacheCapacity);
 
-        public MapLoader() { }
+        /// <summary>
+        /// Downscaled preview textures for list rows and grid cells.
+        /// </summary>
+        public MapThumbnailCache Thumbnails { get; }
+
+        public MapLoader()
+        {
+            Thumbnails = new MapThumbnailCache(this);
+        }
 
         public void Initialize()
         {
@@ -900,6 +908,10 @@ namespace DTAClient.Domain.Multiplayer
 
         public Map FindMapByHash(string mapHash) => GameModeMaps?.FindMapByHash(mapHash);
 
-        public void Dispose() => mapPreviewCacheManager?.Dispose();
+        public void Dispose()
+        {
+            Thumbnails.Dispose();
+            mapPreviewCacheManager?.Dispose();
+        }
     }
 }

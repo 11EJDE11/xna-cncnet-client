@@ -2929,7 +2929,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                     // select map
                     for (int i = 0; i < lbGameModeMapList.ItemCount; i++)
                     {
-                        var item = lbGameModeMapList.GetItem(1, i);
+                        var item = lbGameModeMapList.Items[i];
                         if ((item.Tag as GameModeMap)?.Map.SHA1 == addedMap.SHA1)
                         {
                             lbGameModeMapList.SelectedIndex = i;

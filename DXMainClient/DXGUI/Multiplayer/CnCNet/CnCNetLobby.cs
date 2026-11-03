@@ -72,6 +72,8 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
         private PlayerListBox lbPlayerList;
         private ChatListBox lbChatMessages;
         private GameListBox lbGameList;
+
+        private Texture2D unknownGameIcon;
         private GlobalContextMenu globalContextMenu;
 
         private XNAClientButton btnLogout;
@@ -102,8 +104,6 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
 
         private Color cAdminNameColor;
 
-        private Texture2D unknownGameIcon;
-        private Texture2D adminGameIcon;
 
         private EnhancedSoundEffect sndGameCreated;
         private EnhancedSoundEffect sndGameInviteReceived;
@@ -212,17 +212,16 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             lbGameList.BackgroundTexture = AssetLoader.CreateTexture(new Color(0, 0, 0, 128), 1, 1);
             lbGameList.DoubleLeftClick += LbGameList_DoubleLeftClick;
             lbGameList.RightClick += LbGameList_RightClick;
-            lbGameList.AllowMultiLineItems = false;
             lbGameList.ClientRectangleUpdated += GameList_ClientRectangleUpdated;
 
-            lbPlayerList = new PlayerListBox(WindowManager, gameCollection);
+            lbPlayerList = new PlayerListBox(WindowManager, gameCollection, GetPlayerLobbyStatus);
             lbPlayerList.Name = nameof(lbPlayerList);
             lbPlayerList.ClientRectangle = new Rectangle(Width - 202,
                 20, 190,
                 btnLogout.Y - 26);
             lbPlayerList.PanelBackgroundDrawMode = PanelBackgroundImageDrawMode.STRETCHED;
             lbPlayerList.BackgroundTexture = AssetLoader.CreateTexture(new Color(0, 0, 0, 128), 1, 1);
-            lbPlayerList.LineHeight = 16;
+            lbPlayerList.ItemHeight = 16;
             lbPlayerList.DoubleLeftClick += LbPlayerList_DoubleLeftClick;
             lbPlayerList.RightClick += LbPlayerList_RightClick;
 
@@ -581,10 +580,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
 
             var assembly = Assembly.GetAssembly(typeof(GameCollection));
             using Stream unknownIconStream = assembly.GetManifestResourceStream("DTAClient.Icons.unknownicon.png");
-            using Stream cncnetIconStream = assembly.GetManifestResourceStream("DTAClient.Icons.cncneticon.png");
-
             unknownGameIcon = AssetLoader.TextureFromImage(Image.Load(unknownIconStream));
-            adminGameIcon = AssetLoader.TextureFromImage(Image.Load(cncnetIconStream));
 
             connectionManager.WelcomeMessageReceived += ConnectionManager_WelcomeMessageReceived;
             connectionManager.Disconnected += ConnectionManager_Disconnected;
@@ -1503,16 +1499,21 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
 
         private void CurrentChatChannel_UserGameIndexUpdated(object sender, ChannelUserEventArgs e)
         {
-            var ircUser = e.User.IRCUser;
-            var item = lbPlayerList.Items.Find(i => i.Text.StartsWith(ircUser.Name));
+            lbPlayerList.UpdateUserInfo(e.User);
+        }
 
-            if (item == null)
-                return;
+        /// <summary>
+        /// Tells the player list whether a user sits in the lobby, in a game room, or in a running game,
+        /// judging by the hosted games the user appears in.
+        /// </summary>
+        private PlayerLobbyStatus GetPlayerLobbyStatus(ChannelUser user)
+        {
+            var game = GetHostedGameForUser(user.IRCUser);
 
-            if (ircUser.GameID < 0 || ircUser.GameID >= gameCollection.GameList.Count)
-                item.Texture = unknownGameIcon;
-            else
-                item.Texture = gameCollection.GameList[ircUser.GameID].Texture;
+            if (game == null)
+                return PlayerLobbyStatus.Lobby;
+
+            return game.Locked ? PlayerLobbyStatus.InGame : PlayerLobbyStatus.InRoom;
         }
 
         private void OnChatMessagesCleared()
@@ -1589,7 +1590,13 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             string msg = e.Message.Substring(5); // Cut out GAME part
             string[] splitMessage = msg.Split(new char[] { ';' });
 
-            if (splitMessage.Length != 15)
+            // Released clients still broadcast revision A, which has no difficulty field.
+            bool isLegacyRevision = splitMessage.Length > 0 && splitMessage[0] == ProgramConstants.CNCNET_PROTOCOL_REVISION_LEGACY;
+            int expectedFieldCount = isLegacyRevision
+                ? ProgramConstants.CNCNET_GAME_MESSAGE_FIELD_COUNT_LEGACY
+                : ProgramConstants.CNCNET_GAME_MESSAGE_FIELD_COUNT;
+
+            if (splitMessage.Length != expectedFieldCount)
             {
                 Logger.Log("Ignoring CTCP game message because of an invalid amount of parameters.");
 
@@ -1611,7 +1618,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             try
             {
                 string revision = splitMessage[0];
-                if (revision != ProgramConstants.CNCNET_PROTOCOL_REVISION)
+                if (revision != ProgramConstants.CNCNET_PROTOCOL_REVISION && !isLegacyRevision)
                     return;
                 string gameVersion = splitMessage[1];
                 int maxPlayers = Conversions.IntFromString(splitMessage[2], 0);
@@ -1727,7 +1734,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
                     }
                 }
 
-                int difficulty = int.Parse(splitMessage[14]);
+                int difficulty = isLegacyRevision ? -1 : int.Parse(splitMessage[14]);
 
                 CnCNetGame cncnetGame = gameCollection.GameList.Find(g => g.GameBroadcastChannel == channel.ChannelName);
 

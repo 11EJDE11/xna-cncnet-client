@@ -8,7 +8,7 @@ using DTAClient.Domain.Multiplayer.LAN;
 
 using Microsoft.Xna.Framework.Graphics;
 
-using Rampastring.XNAUI.XNAControls;
+using ClientGUI;
 
 namespace DTAClient.DXGUI.Multiplayer;
 
@@ -22,17 +22,17 @@ internal class LANPlayerManager
     private readonly object lockObject = new();
     private readonly Dictionary<string, LANLobbyUser> players = [];
     private readonly Dictionary<string, int> usernameToListIndex = [];
-    private readonly XNAListBox playerListBox;
+    private readonly XNATemplatedListBox playerListBox;
     private const int MAX_PLAYERS = 128;
 
     /// <summary>
     /// Initializes a new instance of the LANPlayerManager class with the specified player list box.
     /// 
-    /// Note: after passing the XNAListBox, do not modify the XNAListBox directly! Use the methods of this class to ensure thread safety.
+    /// Note: after passing the list box, do not modify it directly! Use the methods of this class to ensure thread safety.
     /// </summary>
-    /// <param name="playerListBox">The XNAListBox control that displays the list of players in the LAN session. Cannot be null.</param>
+    /// <param name="playerListBox">The list box control that displays the list of players in the LAN session. Cannot be null.</param>
     /// <exception cref="ArgumentNullException">Thrown if playerListBox is null.</exception>
-    public LANPlayerManager(XNAListBox playerListBox)
+    public LANPlayerManager(XNATemplatedListBox playerListBox)
     {
         this.playerListBox = playerListBox ?? throw new ArgumentNullException(nameof(playerListBox));
     }
@@ -78,7 +78,7 @@ internal class LANPlayerManager
 
                 int index = playerListBox.Items.Count;
                 usernameToListIndex[name] = index;
-                playerListBox.AddItem(name, gameTexture);
+                playerListBox.AddItem(new XNATemplatedListBoxItem(name, newUser));
             }
 
             return newUser;

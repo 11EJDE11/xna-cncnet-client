@@ -288,6 +288,11 @@ namespace ClientGUI
                 case "horizontalCenterOnParent":
                     parsingControl.CenterOnParentHorizontally();
                     return parsingControl.X;
+                case "verticalCenterOnParent":
+                    if (parsingControl.Parent == null)
+                        throw new INIConfigException("verticalCenterOnParent used for control that has no parent: " + parsingControl.Name);
+
+                    return (parsingControl.Parent.Height - parsingControl.ScaledHeight) / 2;
                 default:
                     throw new INIConfigException("Unknown function " + functionName + " in expression " + Input);
             }

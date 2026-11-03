@@ -177,7 +177,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         protected MapPreviewBox MapPreviewBox;
 
-        protected XNAMultiColumnListBox lbGameModeMapList;
+        protected XNATemplatedListBox lbGameModeMapList;
         protected ToolTip mapListTooltip;
         protected XNAClientDropDown ddGameModeMapFilter;
         protected XNALabel lblGameModeSelect;
@@ -303,7 +303,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             lblGameMode = FindChild<XNALabel>(nameof(lblGameMode));
             lblMapSize = FindChild<XNALabel>(nameof(lblMapSize));
 
-            lbGameModeMapList = FindChild<XNAMultiColumnListBox>("lbMapList"); // lbMapList for backwards compatibility
+            lbGameModeMapList = FindMapListControl();
+            lbGameModeMapList.FieldProvider = new GameModeMapFieldProvider(MapLoader, RankTextures,
+                GetMapRankTextureIndex, GetMapDisplayName, IsMapDisabledInLobby);
+            lbGameModeMapList.DefaultItemTemplate = DefaultTemplates.Load("MapListDefault.ini", "MapListDefaultRow");
+            lbGameModeMapList.DefaultHeaderTemplate = DefaultTemplates.Load("MapListDefault.ini", "MapListDefaultHeader");
             lbGameModeMapList.SelectedIndexChanged += LbGameModeMapList_SelectedIndexChanged;
             lbGameModeMapList.RightClick += LbGameModeMapList_RightClick;
             lbGameModeMapList.AllowKeyboardInput = true; //!isMultiplayer
@@ -332,17 +336,6 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 selectAction: ShowInFolder);
 
             AddChild(mapContextMenu);
-
-            XNAPanel rankHeader = new XNAPanel(WindowManager);
-            rankHeader.BackgroundTexture = AssetLoader.LoadTexture("rank.png");
-            rankHeader.ClientRectangle = new Rectangle(0, 0, rankHeader.BackgroundTexture.Width,
-                19);
-
-            XNAListBox rankListBox = new XNAListBox(WindowManager);
-            rankListBox.TextBorderDistance = 2;
-
-            lbGameModeMapList.AddColumn(rankHeader, rankListBox);
-            lbGameModeMapList.AddColumn("MAP NAME".L10N("Client:Main:MapNameHeader"), lbGameModeMapList.Width - RankTextures[1].Width - 3);
 
             ddGameModeMapFilter = FindChild<XNAClientDropDown>("ddGameMode"); // ddGameMode for backwards compatibility
             ddGameModeMapFilter.SelectedIndexChanged += DdGameModeMapFilter_SelectedIndexChanged;
@@ -764,12 +757,65 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             return gameModeMaps;
         }
 
+        /// <summary>
+        /// Finds the map list. Older themes declare it as an XNAMultiColumnListBox; such a control
+        /// is replaced in place by a templated list so the theme keeps working.
+        /// </summary>
+        private XNATemplatedListBox FindMapListControl()
+        {
+            XNAControl control = FindChild<XNAControl>("lbMapList"); // lbMapList for backwards compatibility
+
+            if (control is XNATemplatedListBox templatedListBox)
+                return templatedListBox;
+
+            Logger.Log($"{Name}: lbMapList is declared as {control.GetType().Name}; declare it as {nameof(XNATemplatedListBox)} to customize its rows.");
+
+            XNAControl parent = control.Parent;
+            var replacement = new XNATemplatedListBox(WindowManager);
+            replacement.Name = control.Name;
+            replacement.ClientRectangle = control.ClientRectangle;
+            replacement.DrawOrder = control.DrawOrder;
+            replacement.UpdateOrder = control.UpdateOrder;
+
+            parent.RemoveChild(control);
+            control.Kill();
+            parent.AddChildWithoutInitialize(replacement);
+            ReadINIForControl(replacement);
+            replacement.Initialize();
+
+            return replacement;
+        }
+
+        private int GetMapRankTextureIndex(GameModeMap gameModeMap)
+        {
+            if (gameModeMap.IsCoop)
+            {
+                // Note: StatisticsManager.Statistics must be initialized to call `HasBeatCoOpMap()`. This means StatisticsWindow must be initialized before any lobbies extending GameLobbyBase.
+                if (StatisticsManager.Instance.HasBeatCoOpMap(gameModeMap.Map.UntranslatedName, gameModeMap.GameMode.UntranslatedUIName))
+                    return Math.Abs(2 - GetCurrentCoopDifficultyLevel()) + 1;
+
+                return 0;
+            }
+
+            return GetDefaultMapRankIndex(gameModeMap) + 1;
+        }
+
+        private string GetMapDisplayName(GameModeMap gameModeMap)
+        {
+            if (IsFavoriteMapsSelected() || searchAllGameModes)
+                return $"{gameModeMap.Map.Name} - {gameModeMap.GameMode.UIName}";
+
+            return gameModeMap.Map.Name;
+        }
+
+        private bool IsMapDisabledInLobby(GameModeMap gameModeMap) => gameModeMap.MultiplayerOnly && !isMultiplayer;
+
         protected void ListMaps()
         {
             lbGameModeMapList.SelectedIndexChanged -= LbGameModeMapList_SelectedIndexChanged;
 
-            lbGameModeMapList.ClearItems();
-            lbGameModeMapList.SetTopIndex(0);
+            lbGameModeMapList.Items.Clear();
+            lbGameModeMapList.TopIndex = 0;
 
             lbGameModeMapList.SelectedIndex = -1;
 
@@ -820,35 +866,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             {
                 var gameModeMap = filteredMaps[i];
 
-                XNAListBoxItem rankItem = new XNAListBoxItem();
-                if (gameModeMap.IsCoop)
-                {
-                    // Note: StatisticsManager.Statistics must be initialized to call `HasBeatCoOpMap()`. This means StatisticsWindow must be initialized before any lobbies extending GameLobbyBase.
-                    if (StatisticsManager.Instance.HasBeatCoOpMap(gameModeMap.Map.UntranslatedName, gameModeMap.GameMode.UntranslatedUIName))
-                        rankItem.Texture = RankTextures[Math.Abs(2 - GetCurrentCoopDifficultyLevel()) + 1];
-                    else
-                        rankItem.Texture = RankTextures[0];
-                }
-                else
-                    rankItem.Texture = RankTextures[GetDefaultMapRankIndex(gameModeMap) + 1];
-
-                XNAListBoxItem mapNameItem = new XNAListBoxItem();
-                var mapNameText = gameModeMap.Map.Name;
-                if (isFavoriteMapsSelected || searchAllGameModes)
-                    mapNameText += $" - {gameModeMap.GameMode.UIName}";
-
-                mapNameItem.Text = Renderer.GetSafeString(mapNameText, lbGameModeMapList.FontIndex);
-
-                if (gameModeMap.MultiplayerOnly && !isMultiplayer)
-                    mapNameItem.TextColor = UISettings.ActiveSettings.DisabledItemColor;
-                mapNameItem.Tag = gameModeMap;
-
-                XNAListBoxItem[] mapInfoArray = {
-                    rankItem,
-                    mapNameItem,
-                };
-
-                lbGameModeMapList.AddItem(mapInfoArray);
+                lbGameModeMapList.Items.Add(new XNATemplatedListBoxItem(gameModeMap.Map.Name, gameModeMap));
 
                 // Preserve the selected map
                 if (gameModeMap == GameModeMap)
@@ -864,11 +882,12 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 }
             }
 
+            lbGameModeMapList.RefreshItems();
+
             if (mapIndex > -1)
             {
                 lbGameModeMapList.SelectedIndex = mapIndex;
-                while (mapIndex > lbGameModeMapList.LastIndex)
-                    lbGameModeMapList.TopIndex++;
+                lbGameModeMapList.ScrollIntoView(mapIndex);
             }
 
             lbGameModeMapList.SelectedIndexChanged += LbGameModeMapList_SelectedIndexChanged;
@@ -1034,9 +1053,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 return;
             }
 
-            XNAListBoxItem item = lbGameModeMapList.GetItem(1, lbGameModeMapList.SelectedIndex);
-
-            GameModeMap gameModeMap = (GameModeMap)item.Tag;
+            GameModeMap gameModeMap = (GameModeMap)lbGameModeMapList.Items[lbGameModeMapList.SelectedIndex].Tag;
 
             ChangeMap(gameModeMap);
         }
@@ -1052,7 +1069,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 return;
             }
 
-            var gmm = (GameModeMap)lbGameModeMapList.GetItem(1, lbGameModeMapList.HoveredIndex).Tag;
+            var gmm = (GameModeMap)lbGameModeMapList.Items[lbGameModeMapList.HoveredIndex].Tag;
 
             if (gmm.Map.UntranslatedName != gmm.Map.Name)
                 mapListTooltip.Text = "Original name:".L10N("Client:Main:OriginalMapName") + " " + gmm.Map.UntranslatedName;

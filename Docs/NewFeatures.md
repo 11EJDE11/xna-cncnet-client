@@ -20,6 +20,8 @@ Breaking changes are not covered here; see [Migration.md](Migration.md) instead.
 
 - Replay recording and playback are now available to packages with a compatible spawner. Opt-in through `ReplaySupport=true` in `ClientDefinitions.ini`. Players turn recording on or off in the Game tab of the Options window. See [INISystem.md](INISystem.md) for the replay settings.
 
+- The CnCNet lobby game list, the lobby player lists and the game lobby map list are now `XNATemplatedListBox` controls. Their rows are built from INI item templates bound to game, player and map fields (`{RoomName}`, `{PlayerCount}`, `{Preview}`, ...), support list and grid layouts, headers and map thumbnails, and default to the classic look when a theme sets no template. Declare `lbMapList` as `XNATemplatedListBox` in `GameLobbyBase.ini` (older `XNAMultiColumnListBox` declarations are converted at runtime). See [INISystem.md](INISystem.md#xnatemplatedlistbox).
+
 - Windows builds that use WinForms support an optional `Resources/ingameicon.ico`. When present, the client uses it as its window icon while a launched game is running, then restores `Resources/clienticon.ico` when the game exits. If the optional icon is missing or cannot be loaded, the client keeps its current icon.
 
 ## 2.13.4

@@ -1,4 +1,4 @@
-using ClientCore;
+﻿using ClientCore;
 using ClientGUI;
 using ClientGUI.IME;
 using DTAClient.Domain;
@@ -463,6 +463,10 @@ namespace DTAClient.DXGUI
                             .AddTransientXnaControl<XNALinkLabel>()
                             .AddTransientXnaControl<XNAClientLinkLabel>()
                             .AddTransientXnaControl<XNAListBox>()
+                            .AddTransientXnaControl<XNATemplatedListBox>()
+                            .AddTransientXnaControl<XNAImage>()
+                            .AddTransientXnaControl<XNAIconStrip>()
+                            .AddTransientXnaControl<XNAClientLabel>()
                             .AddTransientXnaControl<XNAMultiColumnListBox>()
                             .AddTransientXnaControl<XNAPanel>()
                             .AddTransientXnaControl<XNAProgressBar>()

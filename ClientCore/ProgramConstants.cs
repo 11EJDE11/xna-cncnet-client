@@ -27,6 +27,14 @@ namespace ClientCore
         public const string QRES_EXECUTABLE = "qres.dat";
 
         public const string CNCNET_PROTOCOL_REVISION = "B";
+
+        /// <summary>
+        /// The previous broadcast protocol revision, still sent by released clients.
+        /// It lacks the trailing co-op difficulty field of revision B.
+        /// </summary>
+        public const string CNCNET_PROTOCOL_REVISION_LEGACY = "A";
+        public const int CNCNET_GAME_MESSAGE_FIELD_COUNT = 15;
+        public const int CNCNET_GAME_MESSAGE_FIELD_COUNT_LEGACY = 14;
         public const string LAN_PROTOCOL_REVISION = "RL9";
         public const int LAN_PORT = 1234;
         public const int LAN_INGAME_PORT = 1234;

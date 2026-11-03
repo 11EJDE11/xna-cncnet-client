@@ -38,6 +38,10 @@
     <EmbeddedResource Include="Icons\*.png" />
   </ItemGroup>
   <ItemGroup>
+    <None Remove="Templates\*.ini" />
+    <EmbeddedResource Include="Templates\*.ini" />
+  </ItemGroup>
+  <ItemGroup>
     <Content Include="clienticon.ico" />
   </ItemGroup>
   <ItemGroup>

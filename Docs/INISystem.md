@@ -1,4 +1,4 @@
-﻿# Instructions on how to construct the UI using INI files.
+# Instructions on how to construct the UI using INI files.
 > [!NOTE]
 > _TODO work in progress_
 
@@ -148,6 +148,151 @@ ColumnX=                         ; string:integer, the column definition. `strin
                                  ;                 `integer` is a column width in pixels. `X` is an any text.
 ListBoxYAttribute:Attrname=Value ; string,         allows setting list box attributes. `Attrname` is column attribute.
                                  ;                 `Value` is column attribute value.
+```
+
+#### [XNATemplatedListBox](https://github.com/CnCNet/xna-cncnet-client/blob/develop/ClientGUI/XNATemplatedListBox.cs)
+
+_(inherits [XNAPanel](#XNAPanel))_
+
+A list box whose rows are built from an INI *item template* instead of being drawn in code. The CnCNet lobby game list (`lbGameList`), the lobby player lists (`lbPlayerList`) and the game lobby map list (`lbMapList`) are templated list boxes. Each list ships with an embedded default template that reproduces the classic look; a theme replaces it with its own section.
+
+```ini
+[SOMETEMPLATEDLISTBOX]     ; XNATemplatedListBox
+ItemTemplate=              ; string,     the section that describes one row (see "Item templates" below).
+HeaderTemplate=            ; string,     an optional section drawn once above the rows. `None` or empty removes
+                           ;             the list's default header.
+Layout=List                ; enum (List | Grid), List puts one item per row; Grid fills rows with fixed-size cells.
+ItemHeight=0               ; integer,    the row height. 0 uses the template's `Height`, else the font line height.
+LineHeight=                ; integer,    alias of ItemHeight kept for older themes.
+ItemWidth=0                ; integer,    the grid cell width. 0 uses the template's `Width`.
+ItemSize=                  ; 2 integers, ItemWidth and ItemHeight in one key.
+ItemSpacing=0,0            ; 2 integers, the horizontal and vertical gap between cells.
+GridColumns=0              ; integer,    the grid column count. 0 fits as many ItemWidth-wide cells as possible.
+FocusColor=                ; color,      the highlight of the selected item.
+HoverColor=                ; color,      the highlight of the hovered item. Empty disables hover highlighting.
+DrawSelectionUnderScrollbar=no ; boolean, whether the highlight extends under the scroll bar.
+EnableScrollbar=yes        ; boolean
+AllowKeyboardInput=yes     ; boolean,    arrow keys move the selection (left/right too in grid layout).
+AllowRightClickUnselect=yes; boolean
+FontIndex=0                ; integer,    the font of the default row height; templates read it as `{$FontIndex}`.
+```
+
+##### Item templates
+
+A template section describes the row panel. Its `$CC` keys create child controls exactly like window INI files do, and each child's own section describes the child. Any registered control type can be used; `XNAImage`, `XNAIconStrip` and `XNAClientLabel` exist mainly for templates.
+
+```ini
+[lbGameList]
+ItemTemplate=GameRow
+HeaderTemplate=GameHeader
+
+[GameRow]
+$CC00=icons:XNAIconStrip
+$CC01=lblName:XNAClientLabel
+$CC02=lblPlayers:XNALabel
+
+[icons]
+X=3
+Icons={OptionIcons:Left},{Locked?lockedgame.png:}
+$Y=verticalCenterOnParent()
+
+[lblName]
+Text={RoomName}
+Suffix={IsLoadedGame? (Loaded Game):}
+TextColor={Unavailable?{$DisabledColor}:{$TextColor}}
+$X=getRight(icons) + 2
+$MaxWidth=getX(lblPlayers) - getX($Self) - 4
+$Y=verticalCenterOnParent()
+
+[lblPlayers]
+Text={PlayerCount}/{MaxPlayers}
+X=200
+```
+
+Rules:
+
+- Every attribute value may contain `{Field}` placeholders. `{Field}` substitutes the field value; `{Field?when true:when false}` picks a text by the truthiness of the field, and both branches may contain placeholders again; `{Repeat(text,CountField)}` repeats a literal; `{Upper(Field)}` and `{Lower(Field)}` change case. Write `\{` for a literal brace.
+- Keys starting with `$` (`$X`, `$Y`, `$Width`, `$Height`, `$MaxWidth`, ...) are integer expressions evaluated by the window parser relative to the row: `$ParentControl` is the row (or the containing sub-panel), `getRight(name)` refers to sibling controls, `verticalCenterOnParent()` and `horizontalCenterOnParent()` center the control. They cannot contain placeholders.
+- All attributes are re-applied in INI order every time a row is bound, so a position written after a bound width follows it. Define controls in the order their positions depend on each other. `Padding` is not allowed in templates.
+- A placeholder that evaluates to an image (`{GameIcon}`, `{MapPreview}`) can be bound to `Texture`, `PlaceholderTexture`, `FilledTexture`, `BackgroundTexture`, `IdleTexture` and `HoverTexture`. `Icons` takes a comma-separated list of images and asset file names; empty parts are skipped.
+- Rows are pooled: only the visible rows exist as controls, and they are re-bound as the list scrolls. Row controls do not receive input.
+- Translation keys for template attributes follow the usual `INI:Controls:<section>:<control>:<attribute>` form, and translators see the template text with its placeholders.
+
+Built-in fields available in every template: `{$Index}`, `{$Number}`, `{$Text}`, `{$Selected}`, `{$Hovered}`, `{$Selectable}`, `{$ItemCount}`, `{$FontIndex}` and the theme colors `{$TextColor}`, `{$AltColor}`, `{$DisabledColor}`, `{$SubtleTextColor}`, `{$FocusColor}`. Header templates can use only these.
+
+Fields of the CnCNet/LAN game list (`lbGameList`): `RoomName`, `HostName`, `GameVersion`, `GameMode`, `GameModeName`, `Difficulty`, `DifficultyName`, `Map`, `MapName`, `MapHash`, `HasMap`, `MapPreview` (image), `Players`, `PlayerCount`, `MaxPlayers`, `FreeSlots`, `IsFull`, `Ping`, `PingMs`, `Locked`, `Passworded`, `Incompatible`, `IsLoadedGame`, `Unavailable`, `SkillLevel`, `SkillLevelName`, `SkillLevelIcon` (image), `GameIcon` (image), `GameName`, `GameInternalName`, `IsLocalGame`, `ShowGameIcon`, `Tunneled`, `IsLadder`, `ChannelName`, `Option:<control>` (a broadcast check box or drop-down value), `OptionText:<control>`, `OptionIcon:<control>` (image), `OptionIcons`, `OptionIcons:Left`, `OptionIcons:Right` (image lists of the settings flagged `ShowInGameList`).
+
+Fields of the CnCNet player list (`lbPlayerList`): `Name`, `Ident`, `Hostname`, `IsAdmin`, `IsFriend`, `IsIgnored`, `HasVoice`, `GameID`, `GameIcon` (image), `GameName`, `GameInternalName`, `Status` (`Lobby`, `InRoom` or `InGame`), `InGame`, `InRoom`, `InLobby`, plus `{$AdminNameColor}`. The LAN player list offers `Name`, `GameIcon`, `EndPoint` and `Address`.
+
+Fields of the game lobby map list (`lbMapList`): `Name`, `UntranslatedName`, `DisplayName` (includes the game mode where the old list did), `Author`, `Briefing`, `GameMode`, `GameModeInternalName`, `MaxPlayers`, `MinPlayers`, `IsCoop`, `IsFavorite`, `MultiplayerOnly`, `HumanPlayersOnly`, `Official`, `Size`, `SHA1`, `Rank`, `RankIcon` (image), `Preview` (image, loaded in the background), `PreviewAvailable`, `Disabled`.
+
+A thumbnail grid for the map list:
+
+```ini
+[lbMapList]
+Layout=Grid
+ItemTemplate=MapCell
+HeaderTemplate=None
+ItemSize=118,104
+ItemSpacing=4,4
+
+[MapCell]
+$CC00=imgPreview:XNAImage
+$CC01=lblName:XNAClientLabel
+
+[imgPreview]
+Location=3,3
+Size=112,70
+PlaceholderTexture=noMapPreview.png
+Texture={Preview}
+
+[lblName]
+Text={Name}
+$MaxWidth=getWidth($ParentControl) - 6
+$X=horizontalCenterOnParent()
+Y=76
+```
+
+#### [XNAImage](https://github.com/CnCNet/xna-cncnet-client/blob/develop/ClientGUI/XNAImage.cs)
+
+_(inherits [XNAPanel](#XNAPanel))_
+
+Draws an optional texture in the foreground of a panel. A missing texture draws nothing instead of a placeholder square.
+
+```ini
+[SOMEIMAGE]             ; XNAImage
+Texture=                ; string, the texture file name, or an image binding in templates.
+PlaceholderTexture=     ; string, drawn while no texture is available (for example while a map preview loads).
+Stretch=Fit             ; enum (Stretch | Fit | Center | None), how the texture fits the control.
+AutoSize=no             ; boolean, size the control to its texture whenever the texture changes.
+```
+
+#### [XNAIconStrip](https://github.com/CnCNet/xna-cncnet-client/blob/develop/ClientGUI/XNAIconStrip.cs)
+
+_(inherits [XNAControl](#XNAControl))_
+
+Draws a row or column of icons and sizes itself to them. In repeat mode it draws `Count` copies of `Texture`, the first `FilledCount` of them with `FilledTexture` (player slots, skill stars). In list mode it draws the images given to `Icons`.
+
+```ini
+[SOMEICONSTRIP]         ; XNAIconStrip
+Texture=                ; string,  the empty icon in repeat mode.
+FilledTexture=          ; string,  the filled icon in repeat mode.
+Count=0                 ; integer, the number of icons in repeat mode (bind it to a field such as {MaxPlayers}).
+FilledCount=0           ; integer, the number of leading filled icons (for example {PlayerCount}).
+Icons=                  ; list,    comma-separated images and asset names; switches to list mode.
+Spacing=2               ; integer, the gap between icons.
+Orientation=Horizontal  ; enum (Horizontal | Vertical)
+AutoSize=yes            ; boolean, size the control to its icons.
+```
+
+#### [XNAClientLabel](https://github.com/CnCNet/xna-cncnet-client/blob/develop/ClientGUI/XNAClientLabel.cs)
+
+_(inherits [XNALabel](#XNALabel))_
+
+```ini
+[SOMECLIENTLABEL]       ; XNAClientLabel
+MaxWidth=0              ; integer, cuts the text to this width. 0 is unlimited. Also available as $MaxWidth.
+Suffix=                 ; text,    drawn after the (possibly cut) text and never cut itself, such as " (Admin)".
 ```
 
 #### [XNATrackbar](https://github.com/Rampastring/Rampastring.XNAUI/blob/master/XNAControls/XNATrackbar.cs)

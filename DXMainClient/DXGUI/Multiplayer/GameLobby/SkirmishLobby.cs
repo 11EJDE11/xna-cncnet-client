@@ -341,9 +341,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 if (gameModeMapIndex > -1)
                 {
                     lbGameModeMapList.SelectedIndex = gameModeMapIndex;
-
-                    while (gameModeMapIndex > lbGameModeMapList.LastIndex)
-                        lbGameModeMapList.TopIndex++;
+                    lbGameModeMapList.ScrollIntoView(gameModeMapIndex);
                 }
             }
             else
