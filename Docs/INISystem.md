@@ -175,7 +175,36 @@ EnableScrollbar=yes        ; boolean
 AllowKeyboardInput=yes     ; boolean,    arrow keys move the selection (left/right too in grid layout).
 AllowRightClickUnselect=yes; boolean
 FontIndex=0                ; integer,    the font of the default row height; templates read it as `{$FontIndex}`.
+Views=                     ; list,       comma-separated view sections the list can switch between (see "Views" below).
 ```
+
+##### Views
+
+A view is a named set of layout keys that is applied on top of the list's own keys, so one list can offer several looks (for example columns, cards and a thumbnail grid). The first view is used until code selects another; the CnCNet lobby's `btnGameListView` button cycles `lbGameList` through its views and remembers the choice in `[GameFilters] GameListView`. Every view starts from the list's own keys, so a key that one view sets does not leak into the next.
+
+```ini
+[lbGameList]
+Views=GameListColumns,GameListGrid
+
+[GameListColumns]
+UIName=Columns             ; text,   the name shown in the view button's tool tip.
+Icon=viewList.png          ; string, the view button's texture while this view is active.
+HoverIcon=viewList_c.png   ; string, the view button's hovered texture.
+Layout=List
+ItemTemplate=GameRow
+HeaderTemplate=GameHeader
+
+[GameListGrid]
+UIName=Grid
+Icon=viewGrid.png
+Layout=Grid
+GridColumns=4
+ItemHeight=130
+ItemTemplate=GameTile
+HeaderTemplate=None
+```
+
+Views can set `Layout`, `ItemTemplate`, `HeaderTemplate`, `ItemHeight`, `LineHeight`, `ItemWidth`, `ItemSize`, `ItemSpacing`, `GridColumns`, `FocusColor`, `HoverColor` and `DrawSelectionUnderScrollbar`. In list layout the header is as wide as the rows, so header columns anchored with `getWidth($ParentControl)` line up with the rows whether or not the scroll bar is shown.
 
 ##### Item templates
 
@@ -218,9 +247,9 @@ Rules:
 - Rows are pooled: only the visible rows exist as controls, and they are re-bound as the list scrolls. Row controls do not receive input.
 - Translation keys for template attributes follow the usual `INI:Controls:<section>:<control>:<attribute>` form, and translators see the template text with its placeholders.
 
-Built-in fields available in every template: `{$Index}`, `{$Number}`, `{$Text}`, `{$Selected}`, `{$Hovered}`, `{$Selectable}`, `{$ItemCount}`, `{$FontIndex}` and the theme colors `{$TextColor}`, `{$AltColor}`, `{$DisabledColor}`, `{$SubtleTextColor}`, `{$FocusColor}`. Header templates can use only these.
+Built-in fields available in every template: `{$Index}`, `{$Number}`, `{$Text}`, `{$Selected}`, `{$Hovered}`, `{$Selectable}`, `{$ItemCount}`, `{$FontIndex}` and the theme colors `{$TextColor}`, `{$AltColor}`, `{$DisabledColor}`, `{$SubtleTextColor}`, `{$FocusColor}`, `{$PanelBorderColor}`. Header templates can use only these.
 
-Fields of the CnCNet/LAN game list (`lbGameList`): `RoomName`, `HostName`, `GameVersion`, `GameMode`, `GameModeName`, `Difficulty`, `DifficultyName`, `Map`, `MapName`, `MapHash`, `HasMap`, `MapPreview` (image), `Players`, `PlayerCount`, `MaxPlayers`, `FreeSlots`, `IsFull`, `Ping`, `PingMs`, `Locked`, `Passworded`, `Incompatible`, `IsLoadedGame`, `Unavailable`, `SkillLevel`, `SkillLevelName`, `SkillLevelIcon` (image), `GameIcon` (image), `GameName`, `GameInternalName`, `IsLocalGame`, `ShowGameIcon`, `Tunneled`, `IsLadder`, `ChannelName`, `Option:<control>` (a broadcast check box or drop-down value), `OptionText:<control>`, `OptionIcon:<control>` (image), `OptionIcons`, `OptionIcons:Left`, `OptionIcons:Right` (image lists of the settings flagged `ShowInGameList`).
+Fields of the CnCNet/LAN game list (`lbGameList`): `RoomName`, `HostName`, `GameVersion`, `GameMode`, `GameModeName`, `Difficulty`, `DifficultyName`, `Map`, `MapName`, `MapHash`, `HasMap`, `MapPreview` (image), `Players`, `PlayerCount`, `MaxPlayers`, `FreeSlots`, `IsFull`, `Ping`, `PingMs`, `PingText` (`42 ms`, `Dynamic` or `-`), `PingIcon` (image), `PingColor`, `Locked`, `Passworded`, `Incompatible`, `IsLoadedGame`, `Unavailable`, `SkillLevel`, `SkillLevelName`, `SkillLevelIcon` (image), `GameIcon` (image), `GameName`, `GameInternalName`, `IsLocalGame`, `ShowGameIcon`, `Tunneled`, `IsLadder`, `ChannelName`, `Option:<control>` (a broadcast check box or drop-down value), `OptionText:<control>`, `OptionIcon:<control>` (image), `OptionIcons`, `OptionIcons:Left`, `OptionIcons:Right` (image lists of the settings flagged `ShowInGameList`).
 
 Fields of the CnCNet player list (`lbPlayerList`): `Name`, `Ident`, `Hostname`, `IsAdmin`, `IsFriend`, `IsIgnored`, `HasVoice`, `GameID`, `GameIcon` (image), `GameName`, `GameInternalName`, `Status` (`Lobby`, `InRoom` or `InGame`), `InGame`, `InRoom`, `InLobby`, plus `{$AdminNameColor}`. The LAN player list offers `Name`, `GameIcon`, `EndPoint` and `Address`.
 
@@ -263,7 +292,8 @@ Draws an optional texture in the foreground of a panel. A missing texture draws 
 [SOMEIMAGE]             ; XNAImage
 Texture=                ; string, the texture file name, or an image binding in templates.
 PlaceholderTexture=     ; string, drawn while no texture is available (for example while a map preview loads).
-Stretch=Fit             ; enum (Stretch | Fit | Center | None), how the texture fits the control.
+Stretch=Fit             ; enum (Stretch | Fit | Fill | Center | None), how the texture fits the control.
+                        ; Fill covers the whole control and crops the overflow, for thumbnails.
 AutoSize=no             ; boolean, size the control to its texture whenever the texture changes.
 ```
 

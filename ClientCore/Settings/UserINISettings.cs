@@ -215,6 +215,7 @@ namespace ClientCore
             ReplayPlaybackKeyframeInterval = new IntSetting(iniFile, REPLAYS, "PlaybackKeyframeInterval", 750);
 
             SortState = new IntSetting(iniFile, GAME_FILTERS, "SortState", (int)SortDirection.None);
+            GameListView = new StringSetting(iniFile, GAME_FILTERS, "GameListView", string.Empty);
             ShowFriendGamesOnly = new BoolSetting(iniFile, GAME_FILTERS, "ShowFriendGamesOnly", DEFAULT_SHOW_FRIENDS_ONLY_GAMES);
             HideLockedGames = new BoolSetting(iniFile, GAME_FILTERS, "HideLockedGames", DEFAULT_HIDE_LOCKED_GAMES);
             HidePasswordedGames = new BoolSetting(iniFile, GAME_FILTERS, "HidePasswordedGames", DEFAULT_HIDE_PASSWORDED_GAMES);
@@ -324,6 +325,11 @@ namespace ClientCore
         /*********************/
 
         public IntSetting SortState { get; private set; }
+
+        /// <summary>
+        /// The name of the view the CnCNet lobby game list was last switched to.
+        /// </summary>
+        public StringSetting GameListView { get; private set; }
 
         public BoolSetting ShowFriendGamesOnly { get; private set; }
 

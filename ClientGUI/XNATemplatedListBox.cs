@@ -65,6 +65,11 @@ public class XNATemplatedListBox : XNAPanel
     public event EventHandler? SelectedIndexChanged;
     public event EventHandler? TopIndexChanged;
 
+    /// <summary>
+    /// Raised after a different view has been applied.
+    /// </summary>
+    public event EventHandler? ViewChanged;
+
     #endregion
 
     #region Fields
@@ -112,6 +117,13 @@ public class XNATemplatedListBox : XNAPanel
     private int columns = 1;
     private int cellWidth;
     private int rowStride;
+
+    // Views.
+    private readonly List<TemplatedListView> views = new();
+    private TemplatedListView? currentView;
+    private string? requestedViewName;
+    private LayoutState? baseLayoutState;
+    private bool scrollToSelectionPending;
 
     #endregion
 
@@ -720,9 +732,185 @@ public class XNATemplatedListBox : XNAPanel
             case nameof(FontIndex):
                 FontIndex = Conversions.IntFromString(value, FontIndex);
                 return;
+            case nameof(Views):
+                ParseViews(iniFile, value);
+                return;
         }
 
         base.ParseControlINIAttribute(iniFile, key, value);
+    }
+
+    #endregion
+
+    #region Views
+
+    /// <summary>
+    /// The views the list can switch between, in the order of the INI <c>Views</c> key.
+    /// </summary>
+    public IReadOnlyList<TemplatedListView> Views => views;
+
+    /// <summary>
+    /// The view currently applied, or null when the list has no views.
+    /// </summary>
+    public TemplatedListView? CurrentView
+    {
+        get
+        {
+            EnsureViewApplied();
+            return currentView;
+        }
+    }
+
+    /// <summary>
+    /// The view <see cref="CycleView"/> switches to, or null when the list has fewer than two views.
+    /// </summary>
+    public TemplatedListView? NextView
+    {
+        get
+        {
+            EnsureViewApplied();
+
+            if (views.Count < 2)
+                return null;
+
+            int index = currentView == null ? -1 : views.IndexOf(currentView);
+            return views[(index + 1) % views.Count];
+        }
+    }
+
+    /// <summary>
+    /// Switches to the view with the given name. If the views have not been read yet, the
+    /// name is remembered and applied once they are.
+    /// </summary>
+    /// <param name="name">The view's section name.</param>
+    /// <returns>True if the view exists and is now applied.</returns>
+    public bool SetView(string name)
+    {
+        requestedViewName = name;
+
+        TemplatedListView? view = views.Find(v => string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        if (view == null)
+            return false;
+
+        ApplyView(view);
+        return true;
+    }
+
+    /// <summary>
+    /// Switches to the next view, wrapping around.
+    /// </summary>
+    public void CycleView()
+    {
+        TemplatedListView? next = NextView;
+
+        if (next != null)
+            SetView(next.Name);
+    }
+
+    private void ParseViews(IniFile iniFile, string value)
+    {
+        // Re-reading the views (for example on a theme reload) starts again from the list's own attributes.
+        if (baseLayoutState != null)
+            RestoreLayoutState(baseLayoutState);
+
+        baseLayoutState = null;
+
+        if (currentView != null)
+            requestedViewName ??= currentView.Name;
+
+        currentView = null;
+        views.Clear();
+
+        foreach (string part in value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string viewName = part.Trim();
+
+            if (viewName.Length > 0)
+                views.Add(TemplatedListView.FromIni(iniFile, viewName, Name));
+        }
+    }
+
+    /// <summary>
+    /// Applies the requested view, or the first one, once the views are known.
+    /// </summary>
+    private void EnsureViewApplied()
+    {
+        if (currentView != null || views.Count == 0)
+            return;
+
+        TemplatedListView? view = requestedViewName == null ? null
+            : views.Find(v => string.Equals(v.Name, requestedViewName, StringComparison.OrdinalIgnoreCase));
+
+        ApplyView(view ?? views[0]);
+    }
+
+    private void ApplyView(TemplatedListView view)
+    {
+        if (ReferenceEquals(view, currentView))
+            return;
+
+        // The state before the first view is the list's own INI attributes and code defaults.
+        // Each view starts from it, so a key one view sets does not leak into the next.
+        baseLayoutState ??= CaptureLayoutState();
+        RestoreLayoutState(baseLayoutState);
+
+        foreach (KeyValuePair<string, string> attribute in view.Attributes)
+            ParseControlINIAttribute(view.IniFile, attribute.Key, attribute.Value);
+
+        currentView = view;
+        rowsDirty = true;
+        headerDirty = true;
+        itemsDirty = true;
+        scrollToSelectionPending = true;
+        InvalidateLayout();
+
+        ViewChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private LayoutState CaptureLayoutState() => new()
+    {
+        Layout = layout,
+        ItemTemplate = itemTemplate,
+        HeaderTemplate = headerTemplate,
+        HeaderTemplateCleared = headerTemplateCleared,
+        ItemHeight = itemHeight,
+        ItemWidth = itemWidth,
+        ItemSpacing = itemSpacing,
+        GridColumns = gridColumns,
+        FocusColor = focusColor,
+        HoverColor = hoverColor,
+        DrawSelectionUnderScrollbar = DrawSelectionUnderScrollbar
+    };
+
+    private void RestoreLayoutState(LayoutState state)
+    {
+        Layout = state.Layout;
+        ItemTemplate = state.ItemTemplate;
+        HeaderTemplate = state.HeaderTemplate;
+        headerTemplateCleared = state.HeaderTemplateCleared;
+        ItemHeight = state.ItemHeight;
+        ItemWidth = state.ItemWidth;
+        ItemSpacing = state.ItemSpacing;
+        GridColumns = state.GridColumns;
+        focusColor = state.FocusColor;
+        hoverColor = state.HoverColor;
+        DrawSelectionUnderScrollbar = state.DrawSelectionUnderScrollbar;
+    }
+
+    private sealed class LayoutState
+    {
+        public ListLayoutMode Layout { get; init; }
+        public ItemTemplate? ItemTemplate { get; init; }
+        public ItemTemplate? HeaderTemplate { get; init; }
+        public bool HeaderTemplateCleared { get; init; }
+        public int ItemHeight { get; init; }
+        public int ItemWidth { get; init; }
+        public Point ItemSpacing { get; init; }
+        public int GridColumns { get; init; }
+        public Color? FocusColor { get; init; }
+        public Color? HoverColor { get; init; }
+        public bool DrawSelectionUnderScrollbar { get; init; }
     }
 
     #endregion
@@ -843,6 +1031,8 @@ public class XNATemplatedListBox : XNAPanel
         if (!Initialized)
             return;
 
+        EnsureViewApplied();
+
         bool scrollBarDrawn = enableScrollbar && ScrollBar.IsDrawn();
         if (scrollBarDrawn != scrollBarWasDrawn)
         {
@@ -861,6 +1051,19 @@ public class XNATemplatedListBox : XNAPanel
 
         if (metricsChanged || rowsDirty || itemsDirty)
         {
+            if (header != null)
+            {
+                // In list layout the header spans the same width as the rows, so columns anchored
+                // to the right edge line up with the rows whether or not the scroll bar is shown.
+                int headerWidth = layout == ListLayoutMode.List ? cellWidth : ViewportWidth;
+
+                if (header.Root.Width != headerWidth)
+                {
+                    header.Root.Width = headerWidth;
+                    header.Bind(ResolveBuiltInFieldOnly);
+                }
+            }
+
             viewport.ClientRectangle = new Rectangle(MARGIN, MARGIN + HeaderHeight, ViewportWidth, ViewportHeight);
             ScrollBar.ClientRectangle = new Rectangle(Width - ScrollBar.ScrollWidth - 1, 1 + HeaderHeight,
                 ScrollBar.ScrollWidth, Math.Max(0, Height - 2 - HeaderHeight));
@@ -871,6 +1074,13 @@ public class XNATemplatedListBox : XNAPanel
                 RebuildRows();
             else
                 EnsureRowPoolSize();
+        }
+
+        if (scrollToSelectionPending)
+        {
+            // After a view change the selected item may sit at a different scroll position.
+            scrollToSelectionPending = false;
+            ScrollToSelectedElement();
         }
 
         AssignRows(forceRebind: itemsDirty || metricsChanged || rowsDirty);
@@ -1098,6 +1308,9 @@ public class XNATemplatedListBox : XNAPanel
                 return true;
             case "$FOCUSCOLOR":
                 value = FocusColor;
+                return true;
+            case "$PANELBORDERCOLOR":
+                value = UISettings.ActiveSettings.PanelBorderColor;
                 return true;
             case "$ITEMCOUNT":
                 value = items.Count;

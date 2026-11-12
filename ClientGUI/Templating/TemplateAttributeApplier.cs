@@ -115,6 +115,12 @@ public static class TemplateAttributeApplier
             case "Suggestion" when control is XNASuggestionTextBox suggestionTextBox:
                 suggestionTextBox.Suggestion = text.FromIniString();
                 return;
+            case "SolidColorBackgroundTexture" when control is XNAPanel panel:
+                // XNAPanel creates a new texture every time it parses this key, and template
+                // attributes are re-applied on every bind, so share one texture per color.
+                panel.BackgroundTexture = GetSolidColorTexture(text);
+                panel.PanelBackgroundDrawMode = PanelBackgroundImageDrawMode.STRETCHED;
+                return;
         }
 
         control.ParseINIAttribute(iniFile, key, text);
@@ -131,6 +137,12 @@ public static class TemplateAttributeApplier
     /// Such attributes are split at top-level commas before binding and each part may be
     /// a texture, a list of textures, or an asset file name; empty parts are skipped.
     /// </summary>
+    /// <summary>
+    /// Whether a literal value of the attribute must still go through <see cref="Apply"/>
+    /// because the control's own parser would allocate a new resource on every bind.
+    /// </summary>
+    public static bool IsSharedResourceAttribute(string key) => key.Equals("SolidColorBackgroundTexture", StringComparison.Ordinal);
+
     public static bool IsListAttribute(string key) => key.Equals("Icons", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
@@ -175,6 +187,21 @@ public static class TemplateAttributeApplier
     }
 
     private static readonly HashSet<string> reportedMissingAssets = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly Dictionary<string, Texture2D> solidColorTextures = new(StringComparer.Ordinal);
+
+    private static Texture2D GetSolidColorTexture(string colorText)
+    {
+        string key = colorText.Trim();
+
+        if (!solidColorTextures.TryGetValue(key, out Texture2D? texture) || texture.IsDisposed)
+        {
+            texture = AssetLoader.CreateTexture(AssetLoader.GetColorFromString(key), 2, 2);
+            solidColorTextures[key] = texture;
+        }
+
+        return texture;
+    }
 
     private static Texture2D? LoadOptionalAsset(XNAControl control, string name)
     {

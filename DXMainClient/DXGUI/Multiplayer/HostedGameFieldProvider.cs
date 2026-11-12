@@ -67,6 +67,9 @@ public class HostedGameFieldProvider : ItemFieldProvider<GenericHostedGame>
         Add("IsFull", game => (game.Players?.Length ?? 0) >= game.MaxPlayers);
         Add("Ping", GetPingText);
         Add("PingMs", game => game.Ping.GetValueOrDefault(-1));
+        Add("PingText", GetPingShortText);
+        Add("PingIcon", game => AssetLoader.LoadTexture($"ping{PingQualityVisuals.GetTextureIndex(game.Ping)}.png"));
+        Add("PingColor", game => PingQualityVisuals.GetTextColor(game.Ping));
         Add("Locked", game => game.Locked);
         Add("Passworded", game => game.Passworded);
         Add("Incompatible", game => game.Incompatible);
@@ -126,6 +129,19 @@ public class HostedGameFieldProvider : ItemFieldProvider<GenericHostedGame>
             return "Dynamic".L10N("Client:Main:PingDynamic");
 
         return game.Ping.ToString();
+    }
+
+    /// <summary>
+    /// The ping for a narrow column: "Dynamic" for V3 dynamic tunnels, "-" when unknown, else "42 ms".
+    /// </summary>
+    private static string GetPingShortText(GenericHostedGame game)
+    {
+        if (game is HostedCnCNetGame { TunnelServer: null })
+            return "Dynamic".L10N("Client:Main:PingDynamic");
+
+        return game.Ping.IsValid()
+            ? string.Format("{0} ms".L10N("Client:Main:PingMs"), game.Ping.Milliseconds)
+            : "-";
     }
 
     private string GetSkillLevelName(GenericHostedGame game)

@@ -96,6 +96,8 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
 
         private XNAClientToggleButton btnGameFilterOptions;
 
+        private XNAClientButton btnGameListView;
+
         private DarkeningPanel gameCreationPanel;
 
         private Channel currentChatChannel;
@@ -314,7 +316,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             tbGameSearch = new XNASuggestionTextBox(WindowManager);
             tbGameSearch.Name = nameof(tbGameSearch);
             tbGameSearch.ClientRectangle = new Rectangle(lbGameList.X,
-                12, lbGameList.Width - 62, 21);
+                12, lbGameList.Width - 93, 21);
             tbGameSearch.Suggestion = "Filter by name, map, game mode, player...".L10N("Client:Main:FilterByBlahBlah");
             tbGameSearch.MaximumTextLength = 64;
             tbGameSearch.InputReceived += TbGameSearch_InputReceived;
@@ -345,6 +347,16 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             btnGameFilterOptions.SetToolTipText("Game Filters".L10N("Client:Main:GameFilters"));
             RefreshGameFiltersBtn();
 
+            // Cycles the game list through the views its INI defines; hidden when there are fewer than two.
+            btnGameListView = new XNAClientButton(WindowManager);
+            btnGameListView.Name = nameof(btnGameListView);
+            btnGameListView.ClientRectangle = new Rectangle(
+                btnGameFilterOptions.X + btnGameFilterOptions.Width + 10, tbGameSearch.Y,
+                21, 21);
+            btnGameListView.IdleTexture = AssetLoader.LoadTexture("viewList.png");
+            btnGameListView.HoverTexture = AssetLoader.LoadTexture("viewList_c.png");
+            btnGameListView.LeftClick += BtnGameListView_LeftClick;
+
             InitializeGameList();
 
             AddChild(btnNewGame);
@@ -365,7 +377,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             AddChild(tbGameSearch);
             AddChild(btnGameSortAlpha);
             AddChild(btnGameFilterOptions);
-
+            AddChild(btnGameListView);
 
             panelGameFilters.VisibleChanged += GameFiltersPanel_VisibleChanged;
 
@@ -375,6 +387,8 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             pmWindow.SetJoinUserAction(JoinUser);
 
             base.Initialize();
+
+            InitializeGameListView();
 
             WindowManager.CenterControlOnScreen(this);
 
@@ -388,6 +402,56 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             RefreshGameSortAlphaBtn();
             SortAndRefreshHostedGames();
             UserINISettings.Instance.SaveSettings();
+        }
+
+        /// <summary>
+        /// Restores the game list view the user last picked, once the INI has defined the views.
+        /// </summary>
+        private void InitializeGameListView()
+        {
+            string savedView = UserINISettings.Instance.GameListView.Value;
+
+            if (!string.IsNullOrEmpty(savedView))
+                lbGameList.SetView(savedView);
+
+            lbGameList.ViewChanged += (sender, args) => RefreshGameListViewBtn();
+            RefreshGameListViewBtn();
+        }
+
+        private void BtnGameListView_LeftClick(object sender, EventArgs e)
+        {
+            lbGameList.CycleView();
+
+            if (lbGameList.CurrentView != null)
+            {
+                UserINISettings.Instance.GameListView.Value = lbGameList.CurrentView.Name;
+                UserINISettings.Instance.SaveSettings();
+            }
+        }
+
+        private void RefreshGameListViewBtn()
+        {
+            TemplatedListView currentView = lbGameList.CurrentView;
+            TemplatedListView nextView = lbGameList.NextView;
+
+            if (currentView == null || nextView == null)
+            {
+                btnGameListView.Disable();
+                return;
+            }
+
+            btnGameListView.Enable();
+
+            if (!string.IsNullOrEmpty(currentView.Icon) && AssetLoader.AssetExists(currentView.Icon))
+                btnGameListView.IdleTexture = AssetLoader.LoadTexture(currentView.Icon);
+
+            if (!string.IsNullOrEmpty(currentView.HoverIcon) && AssetLoader.AssetExists(currentView.HoverIcon))
+                btnGameListView.HoverTexture = AssetLoader.LoadTexture(currentView.HoverIcon);
+            else
+                btnGameListView.HoverTexture = btnGameListView.IdleTexture;
+
+            btnGameListView.ToolTipText = string.Format("View: {0} (click for {1})".L10N("Client:Main:GameListView"),
+                currentView.UIName, nextView.UIName);
         }
 
         private void SortAndRefreshHostedGames()

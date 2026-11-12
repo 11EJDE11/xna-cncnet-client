@@ -434,6 +434,12 @@ public sealed class TemplateInstance
             return;
         }
 
+        if (TemplateAttributeApplier.IsSharedResourceAttribute(attribute.Name))
+        {
+            TemplateAttributeApplier.Apply(control, template.IniFile, attribute.Name, attribute.Value);
+            return;
+        }
+
         control.ParseINIAttribute(template.IniFile, attribute.Name, attribute.Value);
     }
 }

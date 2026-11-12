@@ -28,7 +28,10 @@ public enum ImageStretchMode
     Center,
 
     /// <summary>The texture is drawn at its natural size from the top-left corner; parts outside the control are cut off.</summary>
-    None
+    None,
+
+    /// <summary>The texture is scaled uniformly to cover the whole control and centered; the overflow is cut off.</summary>
+    Fill
 }
 
 /// <summary>
@@ -93,7 +96,21 @@ public class XNAImage : XNAPanel
     /// The texture currently shown: the source's texture, <see cref="Texture"/> or the placeholder.
     /// </summary>
     public Texture2D? CurrentTexture
-        => Source?.GetTexture(Width, Height) ?? texture ?? PlaceholderTexture;
+        => GetSourceTexture() ?? texture ?? PlaceholderTexture;
+
+    private Texture2D? GetSourceTexture()
+    {
+        if (Source == null)
+            return null;
+
+        if (Stretch != ImageStretchMode.Fill)
+            return Source.GetTexture(Width, Height);
+
+        // Sources fit their image inside the requested bounds. A square of twice the larger
+        // side leaves enough resolution to cover the control for any common aspect ratio.
+        int side = Math.Max(Width, Height) * 2;
+        return Source.GetTexture(side, side);
+    }
 
     private void RefreshAutoSize()
     {
@@ -119,7 +136,7 @@ public class XNAImage : XNAPanel
                 if (Enum.TryParse(value, true, out ImageStretchMode stretch))
                     Stretch = stretch;
                 else
-                    throw new INIConfigException($"Invalid Stretch value '{value}' for {Name}. Valid values: Stretch, Fit, Center, None.");
+                    throw new INIConfigException($"Invalid Stretch value '{value}' for {Name}. Valid values: Stretch, Fit, Fill, Center, None.");
 
                 return;
         }
@@ -176,6 +193,15 @@ public class XNAImage : XNAPanel
                 int drawWidth = Math.Max(1, (int)Math.Round(image.Width * scale));
                 int drawHeight = Math.Max(1, (int)Math.Round(image.Height * scale));
                 DrawTexture(image, new Rectangle((Width - drawWidth) / 2, (Height - drawHeight) / 2, drawWidth, drawHeight), RemapColor);
+                return;
+
+            case ImageStretchMode.Fill:
+                double coverScale = Math.Max(Width / (double)image.Width, Height / (double)image.Height);
+                int sourceWidth = Math.Min(image.Width, Math.Max(1, (int)Math.Round(Width / coverScale)));
+                int sourceHeight = Math.Min(image.Height, Math.Max(1, (int)Math.Round(Height / coverScale)));
+                DrawTexture(image,
+                    new Rectangle((image.Width - sourceWidth) / 2, (image.Height - sourceHeight) / 2, sourceWidth, sourceHeight),
+                    new Rectangle(0, 0, Width, Height), RemapColor);
                 return;
 
             case ImageStretchMode.Center:
