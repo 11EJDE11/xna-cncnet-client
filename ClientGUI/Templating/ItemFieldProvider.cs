@@ -23,6 +23,13 @@ public abstract class ItemFieldProvider
     public abstract bool TryGetField(object item, string fieldName, out object? value);
 
     /// <summary>
+    /// Whether the provider can resolve a field of the given name. Lists use it to reject
+    /// templates with misspelled fields when the template is loaded rather than when a row is first shown.
+    /// </summary>
+    /// <param name="fieldName">The field name as written in the template, without braces.</param>
+    public abstract bool HasField(string fieldName);
+
+    /// <summary>
     /// The names of the fields this provider can resolve, for documentation and error messages.
     /// </summary>
     public abstract IEnumerable<string> FieldNames { get; }
@@ -91,6 +98,20 @@ public class ItemFieldProvider<T> : ItemFieldProvider
         }
 
         value = null;
+        return false;
+    }
+
+    public override bool HasField(string fieldName)
+    {
+        if (fields.ContainsKey(fieldName))
+            return true;
+
+        foreach ((string prefix, _) in prefixedFields)
+        {
+            if (fieldName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
         return false;
     }
 

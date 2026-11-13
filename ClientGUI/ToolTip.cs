@@ -108,6 +108,23 @@ namespace ClientGUI
         }
 
         /// <summary>
+        /// Hides the tool tip and starts its delay again, for master controls that show
+        /// different tool tips for different parts of themselves.
+        /// </summary>
+        public void RestartDelay()
+        {
+            cursorTime = TimeSpan.Zero;
+            Alpha = 0f;
+            Visible = false;
+
+            if (IsMasterControlOnCursor && !string.IsNullOrEmpty(Text))
+            {
+                DisplayAtLocation(SumPoints(WindowManager.Cursor.Location,
+                    new Point(ClientConfiguration.Instance.ToolTipOffsetX, ClientConfiguration.Instance.ToolTipOffsetY)));
+            }
+        }
+
+        /// <summary>
         /// Sets the tool tip's location, checking that it doesn't exceed the window's bounds.
         /// </summary>
         /// <param name="location">The point at location coordinates.</param>

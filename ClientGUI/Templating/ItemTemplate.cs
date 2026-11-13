@@ -5,7 +5,11 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
+using ClientCore.Extensions;
 using ClientCore.I18N;
+
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
 
 using Rampastring.Tools;
 using Rampastring.XNAUI;
@@ -47,7 +51,39 @@ public sealed class ItemTemplate
         "Size", "Width", "Height", "Location", "X", "Y", "DistanceFromRightBorder", "DistanceFromBottomBorder"
     };
 
+    /// <summary>
+    /// Attributes whose result depends on the size of the control or its parent at the time they
+    /// are applied. They are re-applied on every bind even when their value is constant, because
+    /// bound text or icons can change those sizes.
+    /// </summary>
+    private static readonly HashSet<string> sizeRelativeAttributes = new(StringComparer.Ordinal)
+    {
+        "DistanceFromRightBorder", "DistanceFromBottomBorder", "FillWidth", "FillHeight"
+    };
+
+    /// <summary>
+    /// The tool tip of a template control. Rows do not receive input, so the list shows it on their behalf.
+    /// </summary>
+    internal const string TOOLTIP_ATTRIBUTE = "ToolTip";
+
+    /// <summary>
+    /// The command that a click on a template control raises through the list's ItemCommand event.
+    /// </summary>
+    internal const string COMMAND_ATTRIBUTE = "Command";
+
+    /// <summary>
+    /// An image the list shows enlarged next to the cursor while it is over a template control,
+    /// such as a bigger map preview over a thumbnail.
+    /// </summary>
+    internal const string HOVER_IMAGE_ATTRIBUTE = "HoverImage";
+
+    /// <summary>
+    /// The prefix of the built-in field that tells whether the cursor is over a named control of the row.
+    /// </summary>
+    internal const string HOVERED_PART_FIELD_PREFIX = "$Hovered:";
+
     private readonly ControlDefinition root;
+    private HashSet<string>? fieldNames;
 
     private ItemTemplate(IniFile iniFile, ControlDefinition root)
     {
@@ -64,6 +100,76 @@ public sealed class ItemTemplate
     /// The INI file the template was read from.
     /// </summary>
     public IniFile IniFile { get; }
+
+    /// <summary>
+    /// The names of all fields the template reads, as written in its placeholders.
+    /// </summary>
+    public IReadOnlyCollection<string> FieldNames => fieldNames ??= CollectFieldNames();
+
+    /// <summary>
+    /// Whether the template reads <c>{$Hovered:control}</c> fields, so that its rows must be
+    /// re-bound when the cursor moves between their controls.
+    /// </summary>
+    public bool UsesHoveredPartFields
+    {
+        get
+        {
+            foreach (string name in FieldNames)
+            {
+                if (name.StartsWith(HOVERED_PART_FIELD_PREFIX, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Returns the template's field names that the given check rejects.
+    /// </summary>
+    /// <param name="isKnownField">Returns true for the fields the list can resolve.</param>
+    public List<string> FindUnknownFields(Func<string, bool> isKnownField)
+    {
+        var unknown = new List<string>();
+
+        foreach (string name in FieldNames)
+        {
+            if (!isKnownField(name))
+                unknown.Add(name);
+        }
+
+        unknown.Sort(StringComparer.OrdinalIgnoreCase);
+        return unknown;
+    }
+
+    private HashSet<string> CollectFieldNames()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<ControlDefinition>();
+        pending.Push(root);
+
+        while (pending.Count > 0)
+        {
+            ControlDefinition definition = pending.Pop();
+
+            foreach (AttributeDefinition attribute in definition.Attributes)
+            {
+                if (attribute.Expression != null)
+                    names.UnionWith(attribute.Expression.FieldNames);
+
+                if (attribute.ListExpressions != null)
+                {
+                    foreach (BindingExpression expression in attribute.ListExpressions)
+                        names.UnionWith(expression.FieldNames);
+                }
+            }
+
+            foreach (ControlDefinition child in definition.Children)
+                pending.Push(child);
+        }
+
+        return names;
+    }
 
     /// <summary>
     /// Reads a template from a section of an INI file.
@@ -157,8 +263,10 @@ public sealed class ItemTemplate
         };
 
         var bindings = new List<ControlBinding>();
-        bindings.Add(new ControlBinding(rootPanel, root));
+        var rootBinding = new ControlBinding(rootPanel, root);
+        bindings.Add(rootBinding);
         CreateChildren(windowManager, rootPanel, root, bindings);
+        rootBinding.SubtreeEnd = bindings.Count - 1;
 
         return new TemplateInstance(this, rootPanel, bindings);
     }
@@ -170,8 +278,10 @@ public sealed class ItemTemplate
             XNAControl child = ClientGUICreator.GetXnaControl(childDefinition.TypeName!);
             child.Name = childDefinition.Name;
             parent.AddChildWithoutInitialize(child);
-            bindings.Add(new ControlBinding(child, childDefinition));
+            var binding = new ControlBinding(child, childDefinition);
+            bindings.Add(binding);
             CreateChildren(windowManager, child, childDefinition, bindings);
+            binding.SubtreeEnd = bindings.Count - 1;
             child.Initialize();
         }
     }
@@ -204,8 +314,27 @@ public sealed class ItemTemplate
             }
         }
 
+        MarkConstantAttributes(definition);
+
         path.RemoveAt(path.Count - 1);
         return definition;
+    }
+
+    /// <summary>
+    /// Marks the attributes that only need to be applied once, when a row is created: those with a
+    /// constant value that come before the control's first bound or expression attribute (so that no
+    /// bound value can have changed what they set) and that do not depend on sizes. Everything from
+    /// the first bound attribute on is re-applied in INI order on every bind.
+    /// </summary>
+    private static void MarkConstantAttributes(ControlDefinition definition)
+    {
+        bool variableSeen = false;
+
+        foreach (AttributeDefinition attribute in definition.Attributes)
+        {
+            variableSeen |= attribute.IsVariable;
+            attribute.ApplyOnce = !variableSeen && !sizeRelativeAttributes.Contains(attribute.Name);
+        }
     }
 
     private static (string Name, string TypeName) ParseChildControlDefinition(string sectionName, string keyValue)
@@ -230,6 +359,12 @@ public sealed class ItemTemplate
 
         if (isDynamic && attributeName.Length == 0)
             throw new INIConfigException($"Invalid attribute key '{key}' in item template section [{controlName}].");
+
+        if (isDynamic && (attributeName == TOOLTIP_ATTRIBUTE || attributeName == COMMAND_ATTRIBUTE || attributeName == HOVER_IMAGE_ATTRIBUTE))
+        {
+            throw new INIConfigException($"'{key}' in item template section [{controlName}] takes text, not an expression. " +
+                $"Write '{attributeName}=' instead.");
+        }
 
         string translatedValue = Translate(controlName, parentName, attributeName, value);
 
@@ -265,6 +400,8 @@ public sealed class ItemTemplate
 
         if (defaultLevelTranslatedAttributes.Contains(attributeName))
             level = TranslationNotificationLevel.Default;
+        else if (TemplateAttributeApplier.IsListAttribute(attributeName) && value.IndexOf(TemplateAttributeApplier.ICON_TOOLTIP_SEPARATOR) >= 0)
+            level = TranslationNotificationLevel.Default; // icons with tool tips, icon.png|Tool tip
         else if (verboseLevelTranslatedAttributes.Contains(attributeName))
             level = TranslationNotificationLevel.Verbose;
         else
@@ -334,6 +471,16 @@ public sealed class ItemTemplate
         /// The parsed parts of a list-valued attribute such as <c>Icons</c>, or null.
         /// </summary>
         public List<BindingExpression>? ListExpressions { get; }
+
+        /// <summary>
+        /// Whether the value can differ between binds: bound, list-valued or an expression.
+        /// </summary>
+        public bool IsVariable => IsDynamic || Expression != null || ListExpressions != null;
+
+        /// <summary>
+        /// Whether the attribute is applied once when a row is created instead of on every bind.
+        /// </summary>
+        public bool ApplyOnce { get; set; }
     }
 
     internal sealed class ControlBinding
@@ -347,22 +494,48 @@ public sealed class ItemTemplate
         public XNAControl Control { get; }
 
         public ControlDefinition Definition { get; }
+
+        /// <summary>
+        /// The index of the last binding in this control's subtree. Bindings are stored in pre-order.
+        /// </summary>
+        public int SubtreeEnd { get; set; }
     }
 }
+
+/// <summary>
+/// A visible control of a row under a point, with the point relative to that control.
+/// </summary>
+/// <param name="Control">The control.</param>
+/// <param name="Point">The point relative to the control's top-left corner.</param>
+public readonly record struct TemplatePart(XNAControl Control, Point Point);
 
 /// <summary>
 /// The controls created from an <see cref="ItemTemplate"/> for one row.
 /// </summary>
 public sealed class TemplateInstance
 {
+    /// <summary>
+    /// The position keys of a stack panel, applied again once its content has been arranged.
+    /// </summary>
+    private static readonly HashSet<string> positionAttributes = new(StringComparer.Ordinal)
+    {
+        "X", "Y", "Location", "DistanceFromRightBorder", "DistanceFromBottomBorder"
+    };
+
     private readonly ItemTemplate template;
     private readonly List<ItemTemplate.ControlBinding> bindings;
+    private readonly Dictionary<XNAControl, string> toolTips = new();
+    private readonly Dictionary<XNAControl, string> commands = new();
+    private readonly Dictionary<XNAControl, object> hoverImages = new();
+    private readonly Stack<ItemTemplate.ControlBinding> openStackPanels = new();
 
     internal TemplateInstance(ItemTemplate template, XNAPanel root, List<ItemTemplate.ControlBinding> bindings)
     {
         this.template = template;
         Root = root;
         this.bindings = bindings;
+
+        ApplyConstantAttributes();
     }
 
     /// <summary>
@@ -376,7 +549,8 @@ public sealed class TemplateInstance
     public ItemTemplate Template => template;
 
     /// <summary>
-    /// Applies every template attribute, substituting field values from the resolver.
+    /// Applies the template attributes that can change between items, substituting field values
+    /// from the resolver. Constant attributes were applied when the instance was created.
     /// </summary>
     /// <param name="resolver">Resolves placeholder fields for the bound item.</param>
     public void Bind(BindingFieldResolver resolver)
@@ -384,32 +558,222 @@ public sealed class TemplateInstance
         if (resolver == null)
             throw new ArgumentNullException(nameof(resolver));
 
-        Parser parser = Parser.Instance ?? new Parser(Root.WindowManager);
+        Parser parser = GetParser();
+        openStackPanels.Clear();
+
+        for (int i = 0; i < bindings.Count; i++)
+        {
+            ItemTemplate.ControlBinding binding = bindings[i];
+
+            foreach (ItemTemplate.AttributeDefinition attribute in binding.Definition.Attributes)
+            {
+                if (!attribute.ApplyOnce)
+                    ApplyAttributeWithContext(parser, binding.Control, attribute, resolver);
+            }
+
+            if (binding.Control is XNAStackPanel)
+                openStackPanels.Push(binding);
+
+            // A stack panel is arranged as soon as its whole subtree is bound, innermost first,
+            // so that later controls can position themselves relative to its final size.
+            while (openStackPanels.Count > 0 && openStackPanels.Peek().SubtreeEnd == i)
+                ArrangeStackPanel(parser, openStackPanels.Pop(), resolver);
+        }
+    }
+
+    /// <summary>
+    /// Returns the visible controls under a point relative to the row panel, from the row panel
+    /// down to the innermost control. Empty if the point is outside the row.
+    /// </summary>
+    /// <param name="point">The point relative to the row panel.</param>
+    public List<TemplatePart> GetPartsAt(Point point)
+    {
+        var parts = new List<TemplatePart>();
+
+        if (!Root.Visible || point.X < 0 || point.Y < 0 || point.X >= Root.Width || point.Y >= Root.Height)
+            return parts;
+
+        XNAControl current = Root;
+        Point local = point;
+        parts.Add(new TemplatePart(Root, local));
+
+        while (true)
+        {
+            XNAControl? hit = null;
+
+            // Later children are drawn on top of earlier ones.
+            for (int i = current.Children.Count - 1; i >= 0; i--)
+            {
+                XNAControl child = current.Children[i];
+
+                if (child.Visible && child.ClientRectangle.Contains(local))
+                {
+                    hit = child;
+                    break;
+                }
+            }
+
+            if (hit == null)
+                return parts;
+
+            local = new Point(local.X - hit.X, local.Y - hit.Y);
+            parts.Add(new TemplatePart(hit, local));
+            current = hit;
+        }
+    }
+
+    /// <summary>
+    /// Returns the tool tip of the innermost part that has one: an icon's tool tip in an
+    /// <see cref="XNAIconStrip"/>, or a control's <c>ToolTip</c> attribute.
+    /// </summary>
+    /// <param name="parts">The parts under the cursor, from <see cref="GetPartsAt"/>.</param>
+    public string? GetToolTip(IReadOnlyList<TemplatePart> parts)
+    {
+        for (int i = parts.Count - 1; i >= 0; i--)
+        {
+            if (parts[i].Control is XNAIconStrip strip)
+            {
+                string? iconToolTip = strip.GetToolTipAt(parts[i].Point);
+
+                if (!string.IsNullOrEmpty(iconToolTip))
+                    return iconToolTip;
+            }
+
+            if (toolTips.TryGetValue(parts[i].Control, out string? toolTip))
+                return toolTip;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Returns the <c>HoverImage</c> of the innermost part that has one: a <see cref="Texture2D"/>
+    /// or a <see cref="ThumbnailSource"/>.
+    /// </summary>
+    /// <param name="parts">The parts under the cursor, from <see cref="GetPartsAt"/>.</param>
+    public object? GetHoverImage(IReadOnlyList<TemplatePart> parts)
+    {
+        for (int i = parts.Count - 1; i >= 0; i--)
+        {
+            if (hoverImages.TryGetValue(parts[i].Control, out object? image))
+                return image;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Returns the <c>Command</c> of the innermost part that has one.
+    /// </summary>
+    /// <param name="parts">The parts under the cursor, from <see cref="GetPartsAt"/>.</param>
+    public string? GetCommand(IReadOnlyList<TemplatePart> parts)
+    {
+        for (int i = parts.Count - 1; i >= 0; i--)
+        {
+            if (commands.TryGetValue(parts[i].Control, out string? command))
+                return command;
+        }
+
+        return null;
+    }
+
+    private Parser GetParser() => Parser.Instance ?? new Parser(Root.WindowManager);
+
+    /// <summary>
+    /// Applies the attributes that do not change between binds.
+    /// </summary>
+    private void ApplyConstantAttributes()
+    {
+        Parser parser = GetParser();
 
         foreach (ItemTemplate.ControlBinding binding in bindings)
         {
             foreach (ItemTemplate.AttributeDefinition attribute in binding.Definition.Attributes)
             {
-                try
-                {
-                    ApplyAttribute(parser, binding.Control, attribute, resolver);
-                }
-                catch (Exception ex) when (ex is not INIConfigException)
-                {
-                    throw new INIConfigException($"Failed to apply attribute '{attribute.Name}={attribute.Value}' of control " +
-                        $"'{binding.Control.Name}' in item template [{template.SectionName}]: {ex.Message}", ex);
-                }
-                catch (INIConfigException ex)
-                {
-                    throw new INIConfigException($"{ex.Message} (attribute '{attribute.Name}' of control '{binding.Control.Name}' " +
-                        $"in item template [{template.SectionName}])", ex);
-                }
+                if (attribute.ApplyOnce)
+                    ApplyAttributeWithContext(parser, binding.Control, attribute, ResolveNoFields);
             }
+        }
+    }
+
+    private static bool ResolveNoFields(string fieldName, out object? value)
+    {
+        value = null;
+        return false;
+    }
+
+    private void ArrangeStackPanel(Parser parser, ItemTemplate.ControlBinding binding, BindingFieldResolver resolver)
+    {
+        ((XNAStackPanel)binding.Control).Arrange();
+
+        // The panel's position keys ran before its content was arranged; apply them again now
+        // that its size is known, so that DistanceFromRightBorder and the like see the final size.
+        foreach (ItemTemplate.AttributeDefinition attribute in binding.Definition.Attributes)
+        {
+            if (positionAttributes.Contains(attribute.Name))
+                ApplyAttributeWithContext(parser, binding.Control, attribute, resolver);
+        }
+    }
+
+    private void ApplyAttributeWithContext(Parser parser, XNAControl control, ItemTemplate.AttributeDefinition attribute, BindingFieldResolver resolver)
+    {
+        try
+        {
+            ApplyAttribute(parser, control, attribute, resolver);
+        }
+        catch (Exception ex) when (ex is not INIConfigException)
+        {
+            throw new INIConfigException($"Failed to apply attribute '{attribute.Name}={attribute.Value}' of control " +
+                $"'{control.Name}' in item template [{template.SectionName}]: {ex.Message}", ex);
+        }
+        catch (INIConfigException ex)
+        {
+            throw new INIConfigException($"{ex.Message} (attribute '{attribute.Name}' of control '{control.Name}' " +
+                $"in item template [{template.SectionName}])", ex);
         }
     }
 
     private void ApplyAttribute(Parser parser, XNAControl control, ItemTemplate.AttributeDefinition attribute, BindingFieldResolver resolver)
     {
+        if (attribute.Name == ItemTemplate.HOVER_IMAGE_ATTRIBUTE)
+        {
+            object? image = attribute.Expression != null ? attribute.Expression.EvaluateRaw(resolver) : attribute.Value;
+
+            image = image switch
+            {
+                TemplateIcon icon => icon.Texture,
+                string name when name.Trim().Length > 0 && AssetLoader.AssetExists(name.Trim()) => AssetLoader.LoadTexture(name.Trim()),
+                Texture2D or ThumbnailSource => image,
+                _ => null
+            };
+
+            if (image == null)
+                hoverImages.Remove(control);
+            else
+                hoverImages[control] = image;
+
+            return;
+        }
+
+        if (attribute.Name == ItemTemplate.TOOLTIP_ATTRIBUTE || attribute.Name == ItemTemplate.COMMAND_ATTRIBUTE)
+        {
+            // Handled by the template rather than the control: rows do not receive input, so the
+            // list shows tool tips and raises commands for the part under the cursor.
+            string text = attribute.Expression != null
+                ? BindingExpression.FormatValue(attribute.Expression.EvaluateRaw(resolver))
+                : attribute.Value;
+
+            text = attribute.Name == ItemTemplate.TOOLTIP_ATTRIBUTE ? text.FromIniString() : text.Trim();
+            Dictionary<XNAControl, string> target = attribute.Name == ItemTemplate.TOOLTIP_ATTRIBUTE ? toolTips : commands;
+
+            if (text.Length == 0)
+                target.Remove(control);
+            else
+                target[control] = text;
+
+            return;
+        }
+
         if (attribute.IsDynamic)
         {
             parser.SetPrimaryControl(Root);

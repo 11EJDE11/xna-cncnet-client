@@ -4,6 +4,8 @@ using System.Collections.Generic;
 
 using ClientCore.Extensions;
 
+using ClientGUI.Templating;
+
 using Rampastring.Tools;
 
 namespace ClientGUI;
@@ -58,6 +60,16 @@ public sealed class TemplatedListView
     public IniFile IniFile { get; }
 
     /// <summary>
+    /// The view's item template, or null if the view keeps the list's own.
+    /// </summary>
+    public ItemTemplate? ItemTemplate { get; private set; }
+
+    /// <summary>
+    /// The view's header template, or null if the view keeps the list's own or removes it.
+    /// </summary>
+    public ItemTemplate? HeaderTemplate { get; private set; }
+
+    /// <summary>
     /// The list attributes of the view, in INI order.
     /// </summary>
     public IReadOnlyList<KeyValuePair<string, string>> Attributes => attributes;
@@ -98,6 +110,19 @@ public sealed class TemplatedListView
             {
                 throw new INIConfigException($"Attribute '{kvp.Key}' of view [{sectionName}] ({listName}) is not supported. " +
                     $"Views can set {string.Join(", ", layoutAttributes)}, {nameof(UIName)}, {nameof(Icon)} and {nameof(HoverIcon)}.");
+            }
+
+            switch (kvp.Key)
+            {
+                // Read now so that mistakes surface when the INI is loaded rather than when the view is first picked.
+                case "ItemTemplate":
+                    view.ItemTemplate = ItemTemplate.FromIni(iniFile, kvp.Value);
+                    break;
+                case "HeaderTemplate":
+                    view.HeaderTemplate = string.IsNullOrWhiteSpace(kvp.Value) || kvp.Value.Equals("None", StringComparison.OrdinalIgnoreCase)
+                        ? null
+                        : ItemTemplate.FromIni(iniFile, kvp.Value);
+                    break;
             }
 
             view.attributes.Add(kvp);

@@ -53,6 +53,10 @@ public static class TemplateAttributeApplier
     /// <param name="value">The evaluated value: text, or a raw field value for single-field bindings.</param>
     public static void Apply(XNAControl control, IniFile iniFile, string key, object? value)
     {
+        // An icon with a tool tip is an image everywhere except in Icons lists, which keep the tool tip.
+        if (value is TemplateIcon templateIcon)
+            value = templateIcon.Texture;
+
         if (textureTargets.TryGetValue(key, out TextureTargetSetter? setter))
         {
             if (IsTextureValue(value))
@@ -146,6 +150,11 @@ public static class TemplateAttributeApplier
     public static bool IsListAttribute(string key) => key.Equals("Icons", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Separates an icon's asset name from its tool tip in an <c>Icons</c> entry: <c>lockedgame.png|Locked</c>.
+    /// </summary>
+    public const char ICON_TOOLTIP_SEPARATOR = '|';
+
+    /// <summary>
     /// Applies a list-valued attribute.
     /// </summary>
     /// <param name="control">The control.</param>
@@ -157,6 +166,15 @@ public static class TemplateAttributeApplier
             throw new INIConfigException($"Attribute '{key}' is only supported on {nameof(XNAIconStrip)} controls, not on '{control.Name}' ({control.GetType().Name}).");
 
         var icons = new List<Texture2D>();
+        var toolTips = new List<string?>();
+        bool hasToolTips = false;
+
+        void AddIcon(Texture2D texture, string? toolTip)
+        {
+            icons.Add(texture);
+            toolTips.Add(toolTip);
+            hasToolTips |= !string.IsNullOrEmpty(toolTip);
+        }
 
         foreach (object? value in values)
         {
@@ -165,17 +183,31 @@ public static class TemplateAttributeApplier
                 case null:
                     break;
                 case Texture2D texture:
-                    icons.Add(texture);
+                    AddIcon(texture, null);
+                    break;
+                case TemplateIcon icon:
+                    AddIcon(icon.Texture, icon.ToolTip);
+                    break;
+                case IEnumerable<TemplateIcon> iconList:
+                    foreach (TemplateIcon icon in iconList)
+                        AddIcon(icon.Texture, icon.ToolTip);
+
                     break;
                 case IReadOnlyList<Texture2D> textures:
-                    icons.AddRange(textures);
+                    foreach (Texture2D texture in textures)
+                        AddIcon(texture, null);
+
                     break;
                 case ThumbnailSource:
                     throw new INIConfigException($"Attribute '{key}' of '{control.Name}' cannot show lazily loaded images; use an {nameof(XNAImage)} for those.");
-                case string name:
-                    Texture2D? asset = LoadOptionalAsset(control, name);
+                case string entry:
+                    int separator = entry.IndexOf(ICON_TOOLTIP_SEPARATOR);
+                    string assetName = separator < 0 ? entry : entry.Substring(0, separator);
+                    string? toolTip = separator < 0 ? null : entry.Substring(separator + 1).Trim().FromIniString();
+                    Texture2D? asset = LoadOptionalAsset(control, assetName);
+
                     if (asset != null)
-                        icons.Add(asset);
+                        AddIcon(asset, toolTip);
 
                     break;
                 default:
@@ -183,7 +215,7 @@ public static class TemplateAttributeApplier
             }
         }
 
-        strip.Icons = icons;
+        strip.SetIcons(icons, hasToolTips ? toolTips : null);
     }
 
     private static readonly HashSet<string> reportedMissingAssets = new(StringComparer.OrdinalIgnoreCase);

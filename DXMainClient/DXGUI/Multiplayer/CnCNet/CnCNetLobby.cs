@@ -213,6 +213,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             lbGameList.PanelBackgroundDrawMode = PanelBackgroundImageDrawMode.STRETCHED;
             lbGameList.BackgroundTexture = AssetLoader.CreateTexture(new Color(0, 0, 0, 128), 1, 1);
             lbGameList.DoubleLeftClick += LbGameList_DoubleLeftClick;
+            lbGameList.ItemCommand += LbGameList_ItemCommand;
             lbGameList.RightClick += LbGameList_RightClick;
             lbGameList.ClientRectangleUpdated += GameList_ClientRectangleUpdated;
 
@@ -892,6 +893,15 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
         private void BtnJoinGame_LeftClick(object sender, EventArgs e) => JoinSelectedGame();
 
         private void LbGameList_DoubleLeftClick(object sender, EventArgs e) => JoinSelectedGame();
+
+        private void LbGameList_ItemCommand(object sender, TemplatedListItemCommandEventArgs e)
+        {
+            if (!string.Equals(e.Command, GameListBox.JOIN_COMMAND, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            lbGameList.SelectedIndex = e.Index;
+            JoinSelectedGame();
+        }
 
         private void LbGameList_RightClick(object sender, EventArgs e)
         {

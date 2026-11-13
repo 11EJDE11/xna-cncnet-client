@@ -26,6 +26,11 @@ namespace DTAClient.DXGUI.Multiplayer;
 /// </summary>
 public class GameListBox : XNATemplatedListBox
 {
+    /// <summary>
+    /// The template <c>Command</c> that joins the game of the clicked row, for Join buttons on game cards.
+    /// </summary>
+    public const string JOIN_COMMAND = "Join";
+
     private const int GAME_REFRESH_RATE = 1;
     private const string DEFAULT_TEMPLATE_FILE = "GameListDefault.ini";
     private const string DEFAULT_TEMPLATE_SECTION = "GameListDefaultRow";
@@ -86,6 +91,10 @@ public class GameListBox : XNATemplatedListBox
         GenericHostedGame? selectedGame = SelectedItem?.Tag as GenericHostedGame;
         GenericHostedGame? hoveredGame = HoveredItem?.Tag as GenericHostedGame;
 
+        // Games that open or close above the one under the cursor would shift it away and turn a
+        // click into a misclick, so the hovered game keeps its place on screen across the refresh.
+        int hoveredOffset = hoveredGame == null ? 0 : GetItemTop(HoveredIndex) - ViewTop;
+
         Items.Clear();
 
         foreach (GenericHostedGame game in GetSortedAndFilteredGames())
@@ -93,6 +102,9 @@ public class GameListBox : XNATemplatedListBox
 
         SelectedIndex = selectedGame == null ? -1 : Items.FindIndex(item => selectedGame.Equals(item.Tag as GenericHostedGame));
         HoveredIndex = hoveredGame == null ? -1 : Items.FindIndex(item => hoveredGame.Equals(item.Tag as GenericHostedGame));
+
+        if (HoveredIndex >= 0)
+            ViewTop = GetItemTop(HoveredIndex) - hoveredOffset;
 
         RefreshItems();
         ShowGamePanelInfoForIndex(IsValidGameIndex(SelectedIndex) ? SelectedIndex : HoveredIndex);

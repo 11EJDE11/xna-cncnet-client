@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 using ClientGUI.Templating;
 
@@ -25,6 +26,34 @@ public enum ListLayoutMode
 
     /// <summary>Fixed-size cells filling each row from left to right.</summary>
     Grid
+}
+
+/// <summary>
+/// Describes a click on a template control that has a <c>Command</c> attribute.
+/// </summary>
+public class TemplatedListItemCommandEventArgs : EventArgs
+{
+    public TemplatedListItemCommandEventArgs(string command, int index, XNATemplatedListBoxItem item)
+    {
+        Command = command;
+        Index = index;
+        Item = item;
+    }
+
+    /// <summary>
+    /// The value of the clicked control's <c>Command</c> attribute.
+    /// </summary>
+    public string Command { get; }
+
+    /// <summary>
+    /// The index of the item whose row was clicked.
+    /// </summary>
+    public int Index { get; }
+
+    /// <summary>
+    /// The item whose row was clicked.
+    /// </summary>
+    public XNATemplatedListBoxItem Item { get; }
 }
 
 /// <summary>
@@ -69,6 +98,12 @@ public class XNATemplatedListBox : XNAPanel
     /// Raised after a different view has been applied.
     /// </summary>
     public event EventHandler? ViewChanged;
+
+    /// <summary>
+    /// Raised when the user clicks a template control that has a <c>Command</c> attribute, such as
+    /// a Join button drawn on a game card. Double clicks on such controls are not reported.
+    /// </summary>
+    public event EventHandler<TemplatedListItemCommandEventArgs>? ItemCommand;
 
     #endregion
 
@@ -125,6 +160,13 @@ public class XNATemplatedListBox : XNAPanel
     private LayoutState? baseLayoutState;
     private bool scrollToSelectionPending;
 
+    // The template controls under the cursor, innermost last, and the tool tip shown for them.
+    private List<TemplatePart> hoveredParts = new();
+    private XNAControl? hoveredPart;
+    private ToolTip? partToolTip;
+    private HoverImagePopup? hoverImagePopup;
+    private Point hoverImageSize = new(320, 200);
+
     #endregion
 
     #region Public members
@@ -150,6 +192,7 @@ public class XNATemplatedListBox : XNAPanel
             fieldProvider = value;
             itemsDirty = true;
             headerDirty = true;
+            ValidateAllTemplates();
         }
     }
 
@@ -162,6 +205,7 @@ public class XNATemplatedListBox : XNAPanel
         get => itemTemplate;
         set
         {
+            ValidateTemplate(value, isHeader: false);
             itemTemplate = value;
             rowsDirty = true;
             InvalidateLayout();
@@ -178,6 +222,7 @@ public class XNATemplatedListBox : XNAPanel
         get => defaultItemTemplate;
         set
         {
+            ValidateTemplate(value, isHeader: false);
             defaultItemTemplate = value;
 
             if (itemTemplate == null)
@@ -203,6 +248,7 @@ public class XNATemplatedListBox : XNAPanel
         get => headerTemplate;
         set
         {
+            ValidateTemplate(value, isHeader: true);
             headerTemplate = value;
             headerTemplateCleared = false;
             headerDirty = true;
@@ -219,6 +265,7 @@ public class XNATemplatedListBox : XNAPanel
         get => defaultHeaderTemplate;
         set
         {
+            ValidateTemplate(value, isHeader: true);
             defaultHeaderTemplate = value;
 
             if (headerTemplate == null)
@@ -315,6 +362,22 @@ public class XNATemplatedListBox : XNAPanel
     {
         get => hoverColor;
         set => hoverColor = value;
+    }
+
+    /// <summary>
+    /// The largest size of the images that template controls with a <c>HoverImage</c> show
+    /// enlarged next to the cursor.
+    /// </summary>
+    public Point HoverImageSize
+    {
+        get => hoverImageSize;
+        set
+        {
+            hoverImageSize = new Point(Math.Max(1, value.X), Math.Max(1, value.Y));
+
+            if (hoverImagePopup != null)
+                hoverImagePopup.MaxImageSize = hoverImageSize;
+        }
     }
 
     /// <summary>
@@ -616,6 +679,17 @@ public class XNATemplatedListBox : XNAPanel
     public void ScrollToSelectedElement() => ScrollIntoView(selectedIndex);
 
     /// <summary>
+    /// Returns the top of an item's row in the coordinates that <see cref="ViewTop"/> scrolls
+    /// through, so that callers can keep an item in place while the items around it change.
+    /// </summary>
+    /// <param name="index">The item index.</param>
+    public int GetItemTop(int index)
+    {
+        EnsureLayoutMetrics();
+        return Math.Max(0, index) / Math.Max(1, columns) * rowStride;
+    }
+
+    /// <summary>
     /// Scrolls so that the given item is entirely visible, if it is not already.
     /// </summary>
     public void ScrollIntoView(int index)
@@ -735,6 +809,14 @@ public class XNATemplatedListBox : XNAPanel
             case nameof(Views):
                 ParseViews(iniFile, value);
                 return;
+            case nameof(HoverImageSize):
+                string[] hoverImageParts = value.Split(',');
+                if (hoverImageParts.Length != 2)
+                    throw new INIConfigException($"HoverImageSize of {Name} expects two integers: width,height");
+
+                HoverImageSize = new Point(Conversions.IntFromString(hoverImageParts[0], hoverImageSize.X),
+                    Conversions.IntFromString(hoverImageParts[1], hoverImageSize.Y));
+                return;
         }
 
         base.ParseControlINIAttribute(iniFile, key, value);
@@ -829,6 +911,12 @@ public class XNATemplatedListBox : XNAPanel
             if (viewName.Length > 0)
                 views.Add(TemplatedListView.FromIni(iniFile, viewName, Name));
         }
+
+        foreach (TemplatedListView view in views)
+        {
+            ValidateTemplate(view.ItemTemplate, isHeader: false);
+            ValidateTemplate(view.HeaderTemplate, isHeader: true);
+        }
     }
 
     /// <summary>
@@ -856,7 +944,22 @@ public class XNATemplatedListBox : XNAPanel
         RestoreLayoutState(baseLayoutState);
 
         foreach (KeyValuePair<string, string> attribute in view.Attributes)
-            ParseControlINIAttribute(view.IniFile, attribute.Key, attribute.Value);
+        {
+            switch (attribute.Key)
+            {
+                // Parsed and validated when the view was read.
+                case nameof(ItemTemplate):
+                    ItemTemplate = view.ItemTemplate;
+                    break;
+                case nameof(HeaderTemplate):
+                    HeaderTemplate = view.HeaderTemplate;
+                    headerTemplateCleared = view.HeaderTemplate == null;
+                    break;
+                default:
+                    ParseControlINIAttribute(view.IniFile, attribute.Key, attribute.Value);
+                    break;
+            }
+        }
 
         currentView = view;
         rowsDirty = true;
@@ -897,6 +1000,59 @@ public class XNATemplatedListBox : XNAPanel
         hoverColor = state.HoverColor;
         DrawSelectionUnderScrollbar = state.DrawSelectionUnderScrollbar;
     }
+
+    #region Template validation
+
+    /// <summary>
+    /// Checks every template the list can show: the current and default ones and those of all views.
+    /// </summary>
+    private void ValidateAllTemplates()
+    {
+        ValidateTemplate(itemTemplate, isHeader: false);
+        ValidateTemplate(defaultItemTemplate, isHeader: false);
+        ValidateTemplate(headerTemplate, isHeader: true);
+        ValidateTemplate(defaultHeaderTemplate, isHeader: true);
+
+        foreach (TemplatedListView view in views)
+        {
+            ValidateTemplate(view.ItemTemplate, isHeader: false);
+            ValidateTemplate(view.HeaderTemplate, isHeader: true);
+        }
+    }
+
+    /// <summary>
+    /// Rejects a template that reads fields the list cannot resolve, so that a misspelled field
+    /// fails when the INI is loaded instead of when a row first shows it. Item templates are
+    /// checked once a <see cref="FieldProvider"/> is set.
+    /// </summary>
+    private void ValidateTemplate(ItemTemplate? template, bool isHeader)
+    {
+        if (template == null || (!isHeader && fieldProvider == null))
+            return;
+
+        List<string> unknown = template.FindUnknownFields(name => IsKnownField(name, isHeader));
+
+        if (unknown.Count == 0)
+            return;
+
+        string fields = string.Join(", ", unknown.Select(name => "{" + name + "}"));
+        string hint = isHeader
+            ? "Header templates can only use the list's built-in fields, which start with $."
+            : "Fields of this list: " + string.Join(", ", fieldProvider!.FieldNames.OrderBy(name => name, StringComparer.OrdinalIgnoreCase)) + ".";
+
+        throw new INIConfigException($"{(isHeader ? "Header" : "Item")} template [{template.SectionName}] of {Name} uses unknown " +
+            $"field(s) {fields}. {hint}");
+    }
+
+    private bool IsKnownField(string fieldName, bool isHeader)
+    {
+        if (fieldName.StartsWith(BUILT_IN_FIELD_PREFIX, StringComparison.Ordinal))
+            return ResolveBuiltInField(null, -1, fieldName, out _);
+
+        return !isHeader && fieldProvider != null && fieldProvider.HasField(fieldName);
+    }
+
+    #endregion
 
     private sealed class LayoutState
     {
@@ -942,7 +1098,21 @@ public class XNATemplatedListBox : XNAPanel
         AddChild(ScrollBar);
         ScrollBar.Refresh();
 
+        EnsurePartToolTip();
         InvalidateLayout();
+    }
+
+    /// <summary>
+    /// Creates the tool tip that shows the <c>ToolTip</c> of the template control under the cursor.
+    /// It needs the list to be inside a window, which is not always the case during initialization.
+    /// </summary>
+    private void EnsurePartToolTip()
+    {
+        if (Parent == null)
+            return;
+
+        partToolTip ??= new ToolTip(WindowManager, this);
+        hoverImagePopup ??= new HoverImagePopup(WindowManager, this) { MaxImageSize = hoverImageSize };
     }
 
     public override void Kill()
@@ -1274,6 +1444,15 @@ public class XNATemplatedListBox : XNAPanel
     /// </summary>
     protected virtual bool ResolveBuiltInField(XNATemplatedListBoxItem? item, int index, string fieldName, out object? value)
     {
+        if (fieldName.StartsWith(ItemTemplate.HOVERED_PART_FIELD_PREFIX, StringComparison.OrdinalIgnoreCase))
+        {
+            // {$Hovered:name}: whether the cursor is over the control called name (or one of its children) in this row.
+            string partName = fieldName.Substring(ItemTemplate.HOVERED_PART_FIELD_PREFIX.Length);
+            value = index >= 0 && index == hoveredIndex
+                && hoveredParts.Exists(part => string.Equals(part.Control.Name, partName, StringComparison.OrdinalIgnoreCase));
+            return true;
+        }
+
         switch (fieldName.ToUpperInvariant())
         {
             case "$INDEX":
@@ -1332,12 +1511,125 @@ public class XNATemplatedListBox : XNAPanel
     {
         base.OnMouseOnControl();
         HoveredIndex = GetItemIndexAt(GetCursorPoint());
+        UpdateHoveredPart();
     }
 
     public override void OnMouseLeave()
     {
         base.OnMouseLeave();
         HoveredIndex = -1;
+        UpdateHoveredPart();
+    }
+
+    public override void OnLeftClick(InputEventArgs inputEventArgs)
+    {
+        string? command = GetCommandAtCursor(out int index);
+
+        if (command != null)
+            ItemCommand?.Invoke(this, new TemplatedListItemCommandEventArgs(command, index, items[index]));
+
+        base.OnLeftClick(inputEventArgs);
+    }
+
+    /// <summary>
+    /// Returns the <c>Command</c> of the template control under the cursor, if any.
+    /// </summary>
+    private string? GetCommandAtCursor(out int index)
+    {
+        index = GetItemIndexAt(GetCursorPoint());
+        Row? row = FindVisibleRow(index);
+
+        if (row == null)
+            return null;
+
+        return row.Instance.GetCommand(row.Instance.GetPartsAt(GetPointInRow(row, GetCursorPoint())));
+    }
+
+    private Row? FindVisibleRow(int index)
+    {
+        if (index < 0 || index >= items.Count)
+            return null;
+
+        foreach (Row row in rows)
+        {
+            if (row.ItemIndex == index && row.Instance.Root.Visible && ReferenceEquals(row.Item, items[index]))
+                return row;
+        }
+
+        return null;
+    }
+
+    private Point GetPointInRow(Row row, Point listPoint)
+        => new(listPoint.X - MARGIN - row.Instance.Root.X, listPoint.Y - MARGIN - HeaderHeight - row.Instance.Root.Y);
+
+    /// <summary>
+    /// Finds the template controls under the cursor, re-binds the hovered row when its
+    /// <c>{$Hovered:control}</c> fields change, and shows the tool tip of the control under the cursor.
+    /// </summary>
+    private void UpdateHoveredPart()
+    {
+        List<TemplatePart> parts;
+        string? toolTip = null;
+        object? hoverImage = null;
+        Row? row = null;
+
+        if (!IsActive && hoveredIndex < 0)
+        {
+            parts = new List<TemplatePart>();
+        }
+        else if (header != null && GetCursorPoint().Y < MARGIN + HeaderHeight)
+        {
+            // The header has no item, so only tool tips apply to it.
+            Point cursor = GetCursorPoint();
+            parts = header.GetPartsAt(new Point(cursor.X - header.Root.X, cursor.Y - header.Root.Y));
+            toolTip = header.GetToolTip(parts);
+            parts = new List<TemplatePart>();
+        }
+        else
+        {
+            row = FindVisibleRow(hoveredIndex);
+            parts = row == null ? new List<TemplatePart>() : row.Instance.GetPartsAt(GetPointInRow(row, GetCursorPoint()));
+            toolTip = row?.Instance.GetToolTip(parts);
+            hoverImage = row?.Instance.GetHoverImage(parts);
+        }
+
+        XNAControl? innermost = parts.Count > 0 ? parts[parts.Count - 1].Control : null;
+        bool partChanged = !ReferenceEquals(innermost, hoveredPart);
+        hoveredParts = parts;
+        hoveredPart = innermost;
+
+        if (partChanged && row != null && row.Instance.Template.UsesHoveredPartFields)
+            BindRow(row);
+
+        // An enlarged image takes the place of the tool tip and shows the tool tip text as its caption.
+        if (hoverImage != null)
+        {
+            EnsurePartToolTip();
+            hoverImagePopup?.Show(hoverImage, toolTip);
+            toolTip = null;
+        }
+        else
+        {
+            hoverImagePopup?.Hide();
+        }
+
+        ShowPartToolTip(toolTip);
+    }
+
+    private void ShowPartToolTip(string? text)
+    {
+        EnsurePartToolTip();
+
+        if (partToolTip == null)
+            return;
+
+        text ??= string.Empty;
+
+        if (string.Equals(partToolTip.Text ?? string.Empty, text, StringComparison.Ordinal))
+            return;
+
+        partToolTip.Text = text;
+        partToolTip.RestartDelay();
     }
 
     public override void OnMouseLeftDown(InputEventArgs inputEventArgs)
@@ -1361,8 +1653,9 @@ public class XNATemplatedListBox : XNAPanel
 
     public override void OnDoubleLeftClick(InputEventArgs inputEventArgs)
     {
-        // Do not report a double click when the user merely changed the selection quickly.
-        if (!selectedIndexChangedOnMouseDown)
+        // Do not report a double click when the user merely changed the selection quickly,
+        // or when the clicks hit a command control, whose command the first click already ran.
+        if (!selectedIndexChangedOnMouseDown && GetCommandAtCursor(out _) == null)
             base.OnDoubleLeftClick(inputEventArgs);
     }
 

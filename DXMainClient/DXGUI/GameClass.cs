@@ -467,6 +467,7 @@ namespace DTAClient.DXGUI
                             .AddTransientXnaControl<XNAImage>()
                             .AddTransientXnaControl<XNAIconStrip>()
                             .AddTransientXnaControl<XNAClientLabel>()
+                            .AddTransientXnaControl<XNAStackPanel>()
                             .AddTransientXnaControl<XNAMultiColumnListBox>()
                             .AddTransientXnaControl<XNAPanel>()
                             .AddTransientXnaControl<XNAProgressBar>()

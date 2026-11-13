@@ -75,10 +75,11 @@ public class HostedGameFieldProvider : ItemFieldProvider<GenericHostedGame>
         Add("Incompatible", game => game.Incompatible);
         Add("IsLoadedGame", game => game.IsLoadedGame);
         Add("Unavailable", game => game.Locked || game.Incompatible);
+        Add("CanJoin", game => CanJoin(game));
         Add("SkillLevel", game => game.SkillLevel);
         Add("SkillLevelName", GetSkillLevelName);
-        Add("SkillLevelIcon", game => game.SkillLevel < skillLevelIcons.Count ? skillLevelIcons[game.SkillLevel] : null);
-        Add("GameIcon", game => game.Game?.Texture);
+        Add("SkillLevelIcon", GetSkillLevelIcon);
+        Add("GameIcon", game => game.Game?.Texture == null ? null : new TemplateIcon(game.Game.Texture, game.Game.UIName));
         Add("GameName", game => game.Game?.UIName);
         Add("GameInternalName", game => game.Game?.InternalName);
         Add("IsLocalGame", game => IsLocalGame(game));
@@ -91,6 +92,18 @@ public class HostedGameFieldProvider : ItemFieldProvider<GenericHostedGame>
         AddPrefixed(OPTION_TEXT_PREFIX, GetOptionText);
         AddPrefixed(OPTION_ICON_PREFIX, GetOptionIcon);
         AddPrefixed(OPTION_ICONS_PREFIX, GetOptionIcons);
+    }
+
+    /// <summary>
+    /// Whether the lobby would try to join the game: not locked or full, and not on another game
+    /// version when the client disallows joining those. Incompatible games are otherwise joinable.
+    /// </summary>
+    private static bool CanJoin(GenericHostedGame game)
+    {
+        if (game.Locked || (game.Players?.Length ?? 0) >= game.MaxPlayers)
+            return false;
+
+        return !game.Incompatible || !ClientConfiguration.Instance.DisallowJoiningIncompatibleGames;
     }
 
     private bool IsLocalGame(GenericHostedGame game)
@@ -142,6 +155,17 @@ public class HostedGameFieldProvider : ItemFieldProvider<GenericHostedGame>
         return game.Ping.IsValid()
             ? string.Format("{0} ms".L10N("Client:Main:PingMs"), game.Ping.Milliseconds)
             : "-";
+    }
+
+    private TemplateIcon? GetSkillLevelIcon(GenericHostedGame game)
+    {
+        Texture2D? icon = game.SkillLevel >= 0 && game.SkillLevel < skillLevelIcons.Count ? skillLevelIcons[game.SkillLevel] : null;
+
+        if (icon == null)
+            return null;
+
+        string name = GetSkillLevelName(game);
+        return new TemplateIcon(icon, string.IsNullOrEmpty(name) ? null : string.Format("Skill level: {0}".L10N("Client:Main:SkillLevelToolTip"), name));
     }
 
     private string GetSkillLevelName(GenericHostedGame game)
@@ -257,7 +281,7 @@ public class HostedGameFieldProvider : ItemFieldProvider<GenericHostedGame>
             _ => throw new ArgumentException($"Unknown game option icon side '{side}'. Use OptionIcons, OptionIcons:Left or OptionIcons:Right.")
         };
 
-        return GetGameListOptionIcons(game, rightSide);
+        return GetGameListOptionIconsWithToolTips(game, rightSide);
     }
 
     /// <summary>
@@ -266,15 +290,24 @@ public class HostedGameFieldProvider : ItemFieldProvider<GenericHostedGame>
     /// <param name="game">The hosted game.</param>
     /// <param name="rightSide">True for right-side icons, false for left-side icons, null for all.</param>
     public IReadOnlyList<Texture2D> GetGameListOptionIcons(GenericHostedGame game, bool? rightSide)
+        => GetGameListOptionIconsWithToolTips(game, rightSide).Select(icon => icon.Texture).ToList();
+
+    /// <summary>
+    /// Returns the game list icons of the broadcast settings with tool tips that name the setting
+    /// and its value, optionally limited to one side.
+    /// </summary>
+    /// <param name="game">The hosted game.</param>
+    /// <param name="rightSide">True for right-side icons, false for left-side icons, null for all.</param>
+    public IReadOnlyList<TemplateIcon> GetGameListOptionIconsWithToolTips(GenericHostedGame game, bool? rightSide)
     {
         if (gameLobby == null || game is not HostedCnCNetGame cncnetGame
             || cncnetGame.BroadcastedGameOptionValues == null || cncnetGame.BroadcastedGameOptionValues.Length == 0)
         {
-            return Array.Empty<Texture2D>();
+            return Array.Empty<TemplateIcon>();
         }
 
         List<IGameSessionSetting> settings = gameLobby.GetBroadcastableSettings();
-        var icons = new List<(Texture2D Icon, int SortOrder)>();
+        var icons = new List<(TemplateIcon Icon, int SortOrder)>();
 
         for (int i = 0; i < settings.Count && i < cncnetGame.BroadcastedGameOptionValues.Length; i++)
         {
@@ -305,10 +338,27 @@ public class HostedGameFieldProvider : ItemFieldProvider<GenericHostedGame>
 
             Texture2D? icon = GetSettingIcon(setting, value);
             if (icon != null)
-                icons.Add((icon, sortOrder));
+                icons.Add((new TemplateIcon(icon, GetSettingToolTip(setting, value)), sortOrder));
         }
 
         return icons.OrderBy(entry => entry.SortOrder).Select(entry => entry.Icon).ToList();
+    }
+
+    /// <summary>
+    /// The tool tip of a game option icon: the setting's name and its broadcast value.
+    /// </summary>
+    private static string GetSettingToolTip(IGameSessionSetting setting, int value)
+    {
+        switch (setting)
+        {
+            case GameSessionCheckBox checkBox:
+                return checkBox.Text + ": " + (value != 0 ? "On".L10N("Client:Main:On") : "Off".L10N("Client:Main:Off"));
+            case GameSessionDropDown dropDown:
+                string valueText = value >= 0 && value < dropDown.Items.Count ? dropDown.Items[value].Text : string.Empty;
+                return string.IsNullOrEmpty(dropDown.OptionName) ? valueText : dropDown.OptionName + ": " + valueText;
+            default:
+                return string.Empty;
+        }
     }
 
     #endregion

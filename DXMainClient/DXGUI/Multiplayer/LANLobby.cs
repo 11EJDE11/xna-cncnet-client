@@ -153,6 +153,7 @@ namespace DTAClient.DXGUI.Multiplayer
             lbGameList.PanelBackgroundDrawMode = PanelBackgroundImageDrawMode.STRETCHED;
             lbGameList.BackgroundTexture = AssetLoader.CreateTexture(new Color(0, 0, 0, 128), 1, 1);
             lbGameList.DoubleLeftClick += LbGameList_DoubleLeftClick;
+            lbGameList.ItemCommand += LbGameList_ItemCommand;
 
             var lbPlayerList = new XNATemplatedListBox(WindowManager);
             lbPlayerList.Name = "lbPlayerList";
@@ -559,6 +560,15 @@ namespace DTAClient.DXGUI.Multiplayer
                 client.Close();
                 throw (ex as AggregateException)?.InnerException ?? ex;
             }
+        }
+
+        private void LbGameList_ItemCommand(object sender, TemplatedListItemCommandEventArgs e)
+        {
+            if (!string.Equals(e.Command, GameListBox.JOIN_COMMAND, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            lbGameList.SelectedIndex = e.Index;
+            LbGameList_DoubleLeftClick(this, EventArgs.Empty);
         }
 
         private void LbGameList_DoubleLeftClick(object sender, EventArgs e)

@@ -71,6 +71,44 @@ public sealed class BindingExpression
     public bool IsSingleField => nodes.Count == 1 && nodes[0] is FieldNode;
 
     /// <summary>
+    /// The names of all fields the expression reads: placeholders, ternary conditions
+    /// (including nested ones) and function arguments.
+    /// </summary>
+    public IEnumerable<string> FieldNames
+    {
+        get
+        {
+            var names = new List<string>();
+            CollectFieldNames(nodes, names);
+            return names;
+        }
+    }
+
+    private static void CollectFieldNames(List<Node> nodes, List<string> names)
+    {
+        foreach (Node node in nodes)
+        {
+            switch (node)
+            {
+                case FieldNode field:
+                    names.Add(field.FieldName);
+                    break;
+                case TernaryNode ternary:
+                    names.Add(ternary.FieldName);
+                    CollectFieldNames(ternary.WhenTrue, names);
+                    CollectFieldNames(ternary.WhenFalse, names);
+                    break;
+                case RepeatNode repeat:
+                    names.Add(repeat.CountFieldName);
+                    break;
+                case CaseNode caseNode:
+                    names.Add(caseNode.FieldName);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
     /// Parses an attribute value. Text without placeholders parses into a single literal.
     /// </summary>
     /// <param name="text">The attribute value.</param>
@@ -521,6 +559,8 @@ public sealed class BindingExpression
             this.countFieldName = countFieldName;
         }
 
+        public string CountFieldName => countFieldName;
+
         public override string Evaluate(BindingFieldResolver resolver)
         {
             object? value = ResolveField(countFieldName, resolver);
@@ -554,6 +594,8 @@ public sealed class BindingExpression
             this.fieldName = fieldName;
             this.upper = upper;
         }
+
+        public string FieldName => fieldName;
 
         public override string Evaluate(BindingFieldResolver resolver)
         {

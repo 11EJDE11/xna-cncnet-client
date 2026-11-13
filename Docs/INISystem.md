@@ -176,6 +176,7 @@ AllowKeyboardInput=yes     ; boolean,    arrow keys move the selection (left/rig
 AllowRightClickUnselect=yes; boolean
 FontIndex=0                ; integer,    the font of the default row height; templates read it as `{$FontIndex}`.
 Views=                     ; list,       comma-separated view sections the list can switch between (see "Views" below).
+HoverImageSize=320,200     ; 2 integers, the largest size of images shown by template controls with HoverImage.
 ```
 
 ##### Views
@@ -242,14 +243,19 @@ Rules:
 
 - Every attribute value may contain `{Field}` placeholders. `{Field}` substitutes the field value; `{Field?when true:when false}` picks a text by the truthiness of the field, and both branches may contain placeholders again; `{Repeat(text,CountField)}` repeats a literal; `{Upper(Field)}` and `{Lower(Field)}` change case. Write `\{` for a literal brace.
 - Keys starting with `$` (`$X`, `$Y`, `$Width`, `$Height`, `$MaxWidth`, ...) are integer expressions evaluated by the window parser relative to the row: `$ParentControl` is the row (or the containing sub-panel), `getRight(name)` refers to sibling controls, `verticalCenterOnParent()` and `horizontalCenterOnParent()` center the control. They cannot contain placeholders.
-- All attributes are re-applied in INI order every time a row is bound, so a position written after a bound width follows it. Define controls in the order their positions depend on each other. `Padding` is not allowed in templates.
-- A placeholder that evaluates to an image (`{GameIcon}`, `{MapPreview}`) can be bound to `Texture`, `PlaceholderTexture`, `FilledTexture`, `BackgroundTexture`, `IdleTexture` and `HoverTexture`. `Icons` takes a comma-separated list of images and asset file names; empty parts are skipped.
-- Rows are pooled: only the visible rows exist as controls, and they are re-bound as the list scrolls. Row controls do not receive input.
+- From a control's first bound or `$` attribute on, its attributes are re-applied in INI order every time a row is bound, so a position written after a bound width follows it. Constant attributes before that point are applied once when the row is created, except `DistanceFromRightBorder`, `DistanceFromBottomBorder`, `FillWidth` and `FillHeight`, which always follow the current sizes. Define controls in the order their positions depend on each other. `Padding` is not allowed in templates.
+- A placeholder that evaluates to an image (`{GameIcon}`, `{MapPreview}`) can be bound to `Texture`, `PlaceholderTexture`, `FilledTexture`, `BackgroundTexture`, `IdleTexture` and `HoverTexture`. `Icons` takes a comma-separated list of images and asset file names; empty parts are skipped. An asset name can carry a tool tip after a `|`: `{Locked?lockedgame.png|Locked:}` (the tool tip cannot contain `,`, or `:` inside a `{...?...:...}`).
+- Every field a template reads is checked against the list's fields when the template is loaded, including the templates of views that are not shown yet, so a misspelled field is an error at startup.
+- Rows are pooled: only the visible rows exist as controls, and they are re-bound as the list scrolls. Row controls do not receive input themselves; the list handles it for them:
+  - `ToolTip=` on any template control (bound or not, `@` starts a new line) is shown while the cursor is over that control. Icons in an `XNAIconStrip` show their own tool tips: those given with `|`, and those of image fields that have one (game option icons name the setting and its value, `{GameIcon}` names the game, `{SkillLevelIcon}` the skill level). Header templates can have tool tips too.
+  - `Command=Name` on a template control raises the list's `ItemCommand` event with that name when the control is clicked; a double click on it is not reported as a double click on the item. The CnCNet and LAN game lists join the game on `Command=Join`.
+  - `{$Hovered:control}` is true while the cursor is over the named control of the row (or a control inside it), for hover effects on buttons drawn in a row.
+  - `HoverImage=` on a template control (an image field such as `{MapPreview}`, or an asset name) shows that image enlarged next to the cursor while the cursor is over the control, with the control's tool tip as a caption. The list's `HoverImageSize=320,200` sets the largest size it is shown at.
 - Translation keys for template attributes follow the usual `INI:Controls:<section>:<control>:<attribute>` form, and translators see the template text with its placeholders.
 
-Built-in fields available in every template: `{$Index}`, `{$Number}`, `{$Text}`, `{$Selected}`, `{$Hovered}`, `{$Selectable}`, `{$ItemCount}`, `{$FontIndex}` and the theme colors `{$TextColor}`, `{$AltColor}`, `{$DisabledColor}`, `{$SubtleTextColor}`, `{$FocusColor}`, `{$PanelBorderColor}`. Header templates can use only these.
+Built-in fields available in every template: `{$Index}`, `{$Number}`, `{$Text}`, `{$Selected}`, `{$Hovered}`, `{$Hovered:control}`, `{$Selectable}`, `{$ItemCount}`, `{$FontIndex}` and the theme colors `{$TextColor}`, `{$AltColor}`, `{$DisabledColor}`, `{$SubtleTextColor}`, `{$FocusColor}`, `{$PanelBorderColor}`. Header templates can use only these.
 
-Fields of the CnCNet/LAN game list (`lbGameList`): `RoomName`, `HostName`, `GameVersion`, `GameMode`, `GameModeName`, `Difficulty`, `DifficultyName`, `Map`, `MapName`, `MapHash`, `HasMap`, `MapPreview` (image), `Players`, `PlayerCount`, `MaxPlayers`, `FreeSlots`, `IsFull`, `Ping`, `PingMs`, `PingText` (`42 ms`, `Dynamic` or `-`), `PingIcon` (image), `PingColor`, `Locked`, `Passworded`, `Incompatible`, `IsLoadedGame`, `Unavailable`, `SkillLevel`, `SkillLevelName`, `SkillLevelIcon` (image), `GameIcon` (image), `GameName`, `GameInternalName`, `IsLocalGame`, `ShowGameIcon`, `Tunneled`, `IsLadder`, `ChannelName`, `Option:<control>` (a broadcast check box or drop-down value), `OptionText:<control>`, `OptionIcon:<control>` (image), `OptionIcons`, `OptionIcons:Left`, `OptionIcons:Right` (image lists of the settings flagged `ShowInGameList`).
+Fields of the CnCNet/LAN game list (`lbGameList`): `RoomName`, `HostName`, `GameVersion`, `GameMode`, `GameModeName`, `Difficulty`, `DifficultyName`, `Map`, `MapName`, `MapHash`, `HasMap`, `MapPreview` (image), `Players`, `PlayerCount`, `MaxPlayers`, `FreeSlots`, `IsFull`, `Ping`, `PingMs`, `PingText` (`42 ms`, `Dynamic` or `-`), `PingIcon` (image), `PingColor`, `Locked`, `Passworded`, `Incompatible`, `IsLoadedGame`, `Unavailable`, `CanJoin` (not locked or full, and joinable despite another game version unless the client disallows it), `SkillLevel`, `SkillLevelName`, `SkillLevelIcon` (image), `GameIcon` (image), `GameName`, `GameInternalName`, `IsLocalGame`, `ShowGameIcon`, `Tunneled`, `IsLadder`, `ChannelName`, `Option:<control>` (a broadcast check box or drop-down value), `OptionText:<control>`, `OptionIcon:<control>` (image), `OptionIcons`, `OptionIcons:Left`, `OptionIcons:Right` (image lists of the settings flagged `ShowInGameList`).
 
 Fields of the CnCNet player list (`lbPlayerList`): `Name`, `Ident`, `Hostname`, `IsAdmin`, `IsFriend`, `IsIgnored`, `HasVoice`, `GameID`, `GameIcon` (image), `GameName`, `GameInternalName`, `Status` (`Lobby`, `InRoom` or `InGame`), `InGame`, `InRoom`, `InLobby`, plus `{$AdminNameColor}`. The LAN player list offers `Name`, `GameIcon`, `EndPoint` and `Address`.
 
@@ -309,10 +315,36 @@ Texture=                ; string,  the empty icon in repeat mode.
 FilledTexture=          ; string,  the filled icon in repeat mode.
 Count=0                 ; integer, the number of icons in repeat mode (bind it to a field such as {MaxPlayers}).
 FilledCount=0           ; integer, the number of leading filled icons (for example {PlayerCount}).
-Icons=                  ; list,    comma-separated images and asset names; switches to list mode.
+Icons=                  ; list,    comma-separated images and asset names; switches to list mode. In templates,
+                        ;          icon.png|Tool tip gives an icon a tool tip.
 Spacing=2               ; integer, the gap between icons.
 Orientation=Horizontal  ; enum (Horizontal | Vertical)
 AutoSize=yes            ; boolean, size the control to its icons.
+```
+
+#### [XNAStackPanel](https://github.com/CnCNet/xna-cncnet-client/blob/develop/ClientGUI/XNAStackPanel.cs)
+
+_(inherits [XNAPanel](#XNAPanel))_
+
+Places its visible children one after another with a fixed gap, so that template parts can be laid out without `getRight(...) + 4` arithmetic. Hidden children and children without a size (an empty label, an icon strip without icons) take no space. In item templates the panel is arranged after its children are bound, and its own `X`, `Y`, `Location`, `DistanceFromRightBorder` and `DistanceFromBottomBorder` are applied again afterwards, so it can be anchored by its final size. The children's own positions along the stacking direction are ignored.
+
+```ini
+[SOMESTACKPANEL]        ; XNAStackPanel
+Orientation=Horizontal  ; enum (Horizontal | Vertical)
+Spacing=4               ; integer, the gap between children.
+Alignment=Center        ; enum (Start | Center | End), where children go across the stacking direction.
+AutoSize=yes            ; boolean, size the panel to its children along the stacking direction.
+                        ; Across it, the panel keeps the Height (or Width) you give it, or fits the largest child if you give none.
+```
+
+For example, a ping icon and text centered in a 22 px row and anchored to the right edge:
+
+```ini
+[pingStack]
+Height=22
+DistanceFromRightBorder=4
+$CC00=imgPing:XNAImage
+$CC01=lblPing:XNAClientLabel
 ```
 
 #### [XNAClientLabel](https://github.com/CnCNet/xna-cncnet-client/blob/develop/ClientGUI/XNAClientLabel.cs)
