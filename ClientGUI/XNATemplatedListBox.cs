@@ -366,7 +366,7 @@ public class XNATemplatedListBox : XNAPanel
 
     /// <summary>
     /// The largest size of the images that template controls with a <c>HoverImage</c> show
-    /// enlarged next to the cursor.
+    /// enlarged beside the control.
     /// </summary>
     public Point HoverImageSize
     {
@@ -1571,6 +1571,7 @@ public class XNATemplatedListBox : XNAPanel
         List<TemplatePart> parts;
         string? toolTip = null;
         object? hoverImage = null;
+        Rectangle hoverImageAnchor = Rectangle.Empty;
         Row? row = null;
 
         if (!IsActive && hoveredIndex < 0)
@@ -1590,7 +1591,18 @@ public class XNATemplatedListBox : XNAPanel
             row = FindVisibleRow(hoveredIndex);
             parts = row == null ? new List<TemplatePart>() : row.Instance.GetPartsAt(GetPointInRow(row, GetCursorPoint()));
             toolTip = row?.Instance.GetToolTip(parts);
-            hoverImage = row?.Instance.GetHoverImage(parts);
+            if (row != null)
+            {
+                hoverImage = row.Instance.GetHoverImage(parts, out TemplatePart source);
+
+                // The control's area in cursor coordinates, worked out from where the cursor is inside it.
+                if (hoverImage != null)
+                {
+                    Point cursor = WindowManager.Cursor.Location;
+                    hoverImageAnchor = new Rectangle(cursor.X - source.Point.X, cursor.Y - source.Point.Y,
+                        source.Control.Width, source.Control.Height);
+                }
+            }
         }
 
         XNAControl? innermost = parts.Count > 0 ? parts[parts.Count - 1].Control : null;
@@ -1605,7 +1617,7 @@ public class XNATemplatedListBox : XNAPanel
         if (hoverImage != null)
         {
             EnsurePartToolTip();
-            hoverImagePopup?.Show(hoverImage, toolTip);
+            hoverImagePopup?.Show(hoverImage, toolTip, hoverImageAnchor);
             toolTip = null;
         }
         else

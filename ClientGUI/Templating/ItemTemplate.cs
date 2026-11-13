@@ -72,7 +72,7 @@ public sealed class ItemTemplate
     internal const string COMMAND_ATTRIBUTE = "Command";
 
     /// <summary>
-    /// An image the list shows enlarged next to the cursor while it is over a template control,
+    /// An image the list shows enlarged beside a template control while the cursor is over it,
     /// such as a bigger map preview over a thumbnail.
     /// </summary>
     internal const string HOVER_IMAGE_ATTRIBUTE = "HoverImage";
@@ -651,14 +651,19 @@ public sealed class TemplateInstance
     /// or a <see cref="ThumbnailSource"/>.
     /// </summary>
     /// <param name="parts">The parts under the cursor, from <see cref="GetPartsAt"/>.</param>
-    public object? GetHoverImage(IReadOnlyList<TemplatePart> parts)
+    /// <param name="source">The part the image belongs to, so the image can be shown beside it.</param>
+    public object? GetHoverImage(IReadOnlyList<TemplatePart> parts, out TemplatePart source)
     {
         for (int i = parts.Count - 1; i >= 0; i--)
         {
             if (hoverImages.TryGetValue(parts[i].Control, out object? image))
+            {
+                source = parts[i];
                 return image;
+            }
         }
 
+        source = default;
         return null;
     }
 

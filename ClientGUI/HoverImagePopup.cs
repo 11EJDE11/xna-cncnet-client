@@ -14,7 +14,7 @@ using Rampastring.XNAUI.XNAControls;
 namespace ClientGUI;
 
 /// <summary>
-/// A popup that shows an image next to the cursor on behalf of another control, such as an
+/// A popup that shows an image beside another control or the cursor, such as an
 /// enlarged map preview while the cursor is over a thumbnail. Like <see cref="ToolTip"/>, it is
 /// added to the owner's window and drawn above everything else.
 /// </summary>
@@ -22,10 +22,12 @@ public class HoverImagePopup : XNAControl
 {
     private const int PADDING = 3;
     private const int CURSOR_OFFSET = 18;
+    private const int ANCHOR_GAP = 12;
     private const float FADE_IN_RATE_PER_SECOND = 8f;
 
     private object? image;
     private string? caption;
+    private Rectangle anchor;
     private float alpha;
 
     /// <param name="windowManager">The window manager.</param>
@@ -51,7 +53,10 @@ public class HoverImagePopup : XNAControl
     /// </summary>
     /// <param name="newImage">A <see cref="Texture2D"/>, <see cref="TemplateIcon"/> or <see cref="ThumbnailSource"/>.</param>
     /// <param name="newCaption">Text shown under the image, or null.</param>
-    public void Show(object newImage, string? newCaption)
+    /// <param name="newAnchor">The area of the control the image belongs to, in cursor coordinates.
+    /// The image is shown beside it rather than over it, so it doesn't cover the control or others
+    /// lined up under it. <see cref="Rectangle.Empty"/> shows the image next to the cursor instead.</param>
+    public void Show(object newImage, string? newCaption, Rectangle newAnchor = default)
     {
         // Fade in only when the popup appears: rows are re-bound often, and each bind can hand
         // over a new (but equivalent) image source for the same picture.
@@ -60,6 +65,7 @@ public class HoverImagePopup : XNAControl
 
         image = newImage;
         caption = string.IsNullOrEmpty(newCaption) ? null : newCaption;
+        anchor = newAnchor;
         Visible = true;
     }
 
@@ -67,6 +73,7 @@ public class HoverImagePopup : XNAControl
     {
         image = null;
         caption = null;
+        anchor = Rectangle.Empty;
         alpha = 0f;
         Visible = false;
     }
@@ -114,16 +121,34 @@ public class HoverImagePopup : XNAControl
         int width = Math.Max(imageWidth, (int)captionSize.X) + PADDING * 2;
         int height = imageHeight + captionHeight + PADDING * 2;
 
-        // Below and to the right of the cursor, flipped to the other side where it would leave the screen.
-        Point cursor = WindowManager.Cursor.Location;
-        int x = cursor.X + CURSOR_OFFSET;
-        int y = cursor.Y + CURSOR_OFFSET;
+        int x;
+        int y;
 
-        if (x + width > WindowManager.RenderResolutionX)
-            x = Math.Max(0, cursor.X - CURSOR_OFFSET - width);
+        if (anchor.IsEmpty)
+        {
+            // Below and to the right of the cursor, flipped to the other side where it would leave the screen.
+            Point cursor = WindowManager.Cursor.Location;
+            x = cursor.X + CURSOR_OFFSET;
+            y = cursor.Y + CURSOR_OFFSET;
 
-        if (y + height > WindowManager.RenderResolutionY)
-            y = Math.Max(0, cursor.Y - CURSOR_OFFSET - height);
+            if (x + width > WindowManager.RenderResolutionX)
+                x = Math.Max(0, cursor.X - CURSOR_OFFSET - width);
+
+            if (y + height > WindowManager.RenderResolutionY)
+                y = Math.Max(0, cursor.Y - CURSOR_OFFSET - height);
+        }
+        else
+        {
+            // Right of the control (left where there is no room), vertically centered on it and
+            // kept on the screen. It stays put while the cursor moves over the control.
+            x = anchor.Right + ANCHOR_GAP;
+
+            if (x + width > WindowManager.RenderResolutionX)
+                x = Math.Max(0, anchor.X - ANCHOR_GAP - width);
+
+            y = anchor.Y + (anchor.Height - height) / 2;
+            y = Math.Max(0, Math.Min(y, WindowManager.RenderResolutionY - height));
+        }
 
         ClientRectangle = new Rectangle(x, y, width, height);
 
