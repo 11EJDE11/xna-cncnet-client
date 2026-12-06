@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ClientGUI;
 using DTAClient.Domain.Multiplayer;
+using ClientCore;
 using ClientCore.Extensions;
 using Microsoft.Xna.Framework;
 using Rampastring.XNAUI;
@@ -12,7 +13,10 @@ namespace DTAClient.DXGUI.Multiplayer
 {
     public class PlayerExtraOptionsPanel : XNAPanel
     {
-        private const int maxStartCount = 8;
+        /// <summary>
+        /// The most starting locations the mappings can cover: eight, or the player limit when it's higher.
+        /// </summary>
+        private static int maxStartCount => Math.Max(ProgramConstants.LEGACY_MAX_PLAYER_COUNT, ClientConfiguration.Instance.MaxPlayerCount);
         private const int defaultX = 24;
         private const int defaultTeamStartMappingX = UIDesignConstants.EMPTY_SPACE_SIDES;
         private const int teamMappingPanelWidth = 50;
@@ -118,10 +122,18 @@ namespace DTAClient.DXGUI.Multiplayer
 
         private void AddLocationAssignments()
         {
+            // More starting locations than the eight that fit go into a scrolling grid
+            bool useScrollingGrid = maxStartCount > ProgramConstants.LEGACY_MAX_PLAYER_COUNT;
+
+            if (useScrollingGrid)
+                teamStartMappingsPanel.UseScrollingGrid();
+
             for (int i = 0; i < maxStartCount; i++)
             {
                 var teamStartMappingPanel = new TeamStartMappingPanel(WindowManager, i + 1);
-                teamStartMappingPanel.ClientRectangle = GetTeamMappingPanelRectangle(i);
+
+                if (!useScrollingGrid)
+                    teamStartMappingPanel.ClientRectangle = GetTeamMappingPanelRectangle(i);
 
                 teamStartMappingsPanel.AddMappingPanel(teamStartMappingPanel);
             }
@@ -144,8 +156,20 @@ namespace DTAClient.DXGUI.Multiplayer
         private void ClearTeamStartMappingSelections()
             => teamStartMappingsPanel.GetTeamStartMappingPanels().ForEach(panel => panel.ClearSelections());
 
+        /// <summary>
+        /// The number of starting locations the mappings cover for the current map: eight, as
+        /// always, or the map's starting location count when it has more.
+        /// </summary>
+        private int GetMappedStartCount()
+        {
+            int startCount = _gameModeMap?.Map?.StartingWaypointCount ?? ProgramConstants.LEGACY_MAX_PLAYER_COUNT;
+
+            return Math.Min(maxStartCount, Math.Max(ProgramConstants.LEGACY_MAX_PLAYER_COUNT, startCount));
+        }
+
         private void RefreshTeamStartMappingPanels()
         {
+            teamStartMappingsPanel.SetShownMappingCount(GetMappedStartCount());
             ClearTeamStartMappingSelections();
             var teamStartMappingPanels = teamStartMappingsPanel.GetTeamStartMappingPanels();
             for (int i = 0; i < teamStartMappingPanels.Count; i++)

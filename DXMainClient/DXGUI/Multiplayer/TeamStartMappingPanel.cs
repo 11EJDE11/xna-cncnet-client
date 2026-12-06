@@ -28,14 +28,17 @@ namespace DTAClient.DXGUI.Multiplayer
         {
             base.Initialize();
 
+            // Two-digit start numbers take some of the drop-down's width, so the panel stays as wide
+            bool twoDigitStart = _start >= 10;
+
             var startLabel = new XNALabel(WindowManager);
             startLabel.Text = _start.ToString();
-            startLabel.ClientRectangle = new Rectangle(0, 0, 10, 22);
+            startLabel.ClientRectangle = new Rectangle(0, 0, twoDigitStart ? 16 : 10, 22);
             AddChild(startLabel);
 
             ddTeams = new XNAClientDropDown(WindowManager);
             ddTeams.Name = nameof(ddTeams);
-            ddTeams.ClientRectangle = new Rectangle(startLabel.Right, startLabel.Y - 3, ddWidth, 22);
+            ddTeams.ClientRectangle = new Rectangle(startLabel.Right, startLabel.Y - 3, twoDigitStart ? ddWidth - 6 : ddWidth, 22);
             TeamStartMapping.TEAMS.ForEach(ddTeams.AddItem);
             AddChild(ddTeams);
 
