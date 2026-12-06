@@ -107,7 +107,7 @@ namespace DTAClient.DXGUI
                 {
                     SafePath.DeleteFileIfExists(ProgramConstants.GamePath, "EXCEPT.TXT");
 
-                    for (int i = 0; i < 8; i++)
+                    for (int i = 0; i < ProgramConstants.MAX_PLAYER_COUNT_LIMIT; i++)
                         SafePath.DeleteFileIfExists(ProgramConstants.GamePath, "SYNC" + i + ".TXT");
 
                     deletingLogFilesFailed = false;
@@ -308,7 +308,7 @@ namespace DTAClient.DXGUI
 
             try
             {
-                for (int i = 0; i < 8; i++)
+                for (int i = 0; i < ProgramConstants.MAX_PLAYER_COUNT_LIMIT; i++)
                 {
                     string filename = "SYNC" + i + ".TXT";
                     FileInfo syncErrorLogFileInfo = SafePath.GetFile(ProgramConstants.GamePath, filename);
