@@ -33,6 +33,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         private Texture2D hoverTexture;
         private Texture2D usedTexture;
         public Texture2D WaypointTexture { get; set; }
+
+        /// <summary>
+        /// The starting location's number, drawn as text when there is no <see cref="WaypointTexture"/>.
+        /// </summary>
+        public string WaypointNumberText { get; set; }
         public List<PlayerInfo> Players = new List<PlayerInfo>();
 
         List<MultiplayerColor> mpColors;
@@ -263,6 +268,14 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                     Color.White);
 
                 Renderer.PopSettings();
+            }
+            else if (!string.IsNullOrEmpty(WaypointNumberText))
+            {
+                Vector2 numberSize = Renderer.GetTextDimensions(WaypointNumberText, FontIndex);
+
+                Renderer.DrawStringWithShadow(WaypointNumberText, FontIndex,
+                    new Vector2(displayRectangle.Center.X + 0.5f - (numberSize.X / 2), displayRectangle.Center.Y - (numberSize.Y / 2)),
+                    Color.White);
             }
 
             base.Draw(gameTime);

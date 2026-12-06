@@ -329,7 +329,7 @@ namespace DTAClient.Domain.Multiplayer
                     height = section.GetIntValue("Height", 0);
                 }
 
-                for (i = 0; i < MAX_PLAYERS; i++)
+                for (i = 0; i < StartingWaypointCount; i++)
                 {
                     string waypoint = section.GetStringValue("Waypoint" + i, string.Empty);
 
@@ -401,6 +401,28 @@ namespace DTAClient.Domain.Multiplayer
                     TeamStartMappingPresets = new List<TeamStartMappingPreset>();
                 }
             }
+        }
+
+        /// <summary>
+        /// The number of waypoints, counted from waypoint 0, that can be starting locations on this map.
+        /// </summary>
+        [JsonIgnore]
+        public int StartingWaypointCount => GetStartingWaypointCount(MaxPlayers);
+
+        /// <summary>
+        /// Gets the number of waypoints, counted from waypoint 0, that can be starting locations on a
+        /// map that declares the given number of players. Maps of up to eight players keep waypoints
+        /// 0 to 7, as they always have; many of them use waypoints from 8 up for other things, so
+        /// those only become starting locations on maps that declare more players.
+        /// </summary>
+        public static int GetStartingWaypointCount(int? declaredPlayerCount)
+        {
+            int playerCount = declaredPlayerCount ?? 0;
+
+            if (playerCount <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+                return ProgramConstants.LEGACY_MAX_PLAYER_COUNT;
+
+            return Math.Min(playerCount, ClientConfiguration.Instance.MaxPlayerCount);
         }
 
         public List<Point> GetStartingLocationPreviewCoords(Point previewSize)
@@ -549,7 +571,7 @@ namespace DTAClient.Domain.Multiplayer
                     height = iniFile.GetIntValue("Map", "Height", 0);
                 }
 
-                for (int i = 0; i < MAX_PLAYERS; i++)
+                for (int i = 0; i < StartingWaypointCount; i++)
                 {
                     string waypoint = iniFile.GetStringValue("Waypoints", i.ToString(CultureInfo.InvariantCulture), string.Empty);
 

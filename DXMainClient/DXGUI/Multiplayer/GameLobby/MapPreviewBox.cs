@@ -39,7 +39,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
     {
         public IReadOnlyList<XNAControl> SubControls => [CoopBriefingBox];
 
-        private const int MAX_STARTING_LOCATIONS = 8;
+        private static readonly int MAX_STARTING_LOCATIONS = ClientConfiguration.Instance.MaxPlayerCount;
 
         public delegate void LocalStartingLocationSelectedEventHandler(object sender,
             LocalStartingLocationEventArgs e);
@@ -101,7 +101,14 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 indicator.AngularVelocity = angularVelocity;
                 indicator.HoverRemapColor = hoverRemapColor;
                 indicator.ReversedAngularVelocity = reservedAngularVelocity;
-                indicator.WaypointTexture = AssetLoader.LoadTexture(string.Format("slocindicator{0}.png", i + 1));
+                string waypointTextureName = string.Format("slocindicator{0}.png", i + 1);
+
+                // Themes made for eight players have no textures for the higher numbers
+                if (i < ProgramConstants.LEGACY_MAX_PLAYER_COUNT || AssetLoader.AssetExists(waypointTextureName))
+                    indicator.WaypointTexture = AssetLoader.LoadTexture(waypointTextureName);
+                else
+                    indicator.WaypointNumberText = (i + 1).ToString();
+
                 indicator.Tag = i;
                 indicator.LeftClick += Indicator_LeftClick;
                 indicator.RightClick += Indicator_RightClick;

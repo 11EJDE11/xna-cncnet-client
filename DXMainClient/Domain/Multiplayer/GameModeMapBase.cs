@@ -14,8 +14,6 @@ namespace DTAClient.Domain.Multiplayer
 {
     public abstract class GameModeMapBase
     {
-        public const int MAX_PLAYERS = 8;
-
         /// <summary>
         /// The maximum amount of players supported by the map or a game mode (such as a 2v2 mode).
         /// </summary>
@@ -115,7 +113,7 @@ namespace DTAClient.Domain.Multiplayer
                 // In configuration files, the number starts from 0. While in the code, the number starts from 1.
                 AllowedStartingLocations = rawAllowedStartingLocations.Select(x => x + 1).Distinct().OrderBy(x => x).ToList();
 
-                if (AllowedStartingLocations.Max() > MAX_PLAYERS || AllowedStartingLocations.Min() <= 0)
+                if (AllowedStartingLocations.Max() > ClientConfiguration.Instance.MaxPlayerCount || AllowedStartingLocations.Min() <= 0)
                     throw new Exception(string.Format("Invalid AllowedStartingLocations {0}".L10N("Client:Main:InvalidAllowedStartingLocations"), string.Join(", ", rawAllowedStartingLocations)));
             }
 

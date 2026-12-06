@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
+using ClientCore;
 using ClientCore.Extensions;
 
 using Rampastring.Tools;
@@ -62,7 +63,7 @@ namespace DTAClient.Domain.Multiplayer
             bool isValid;
 
             // Check MaxPlayers and AllowedStartingLocations
-            isValid = MaxPlayers is >= 0 and <= GameModeMapBase.MAX_PLAYERS
+            isValid = MaxPlayers >= 0 && MaxPlayers <= ClientConfiguration.Instance.MaxPlayerCount
                 && ((Map.AllowedStartingLocations ?? GameMode.AllowedStartingLocations)?.Count ?? MaxPlayers) == MaxPlayers;
 
             if (!isValid)
