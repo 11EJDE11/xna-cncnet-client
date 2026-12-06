@@ -476,6 +476,8 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 gameBroadcastTimer.Enabled = true;
                 gameBroadcastTimer.Start();
                 gameBroadcastTimer.SetTime(TimeSpan.FromSeconds(INITIAL_GAME_BROADCAST_DELAY));
+
+                EnsureTunnelModeSupportsPlayerLimit();
             }
             else
             {
@@ -659,7 +661,29 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             tunnelSelectionWindow.Open(description,
                 tunnelHandler.CurrentTunnel,
-                _tunnelMode);
+                _tunnelMode,
+                allowLegacyTunnels: playerLimit <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT);
+        }
+
+        /// <summary>
+        /// V2 tunnels hand out player IDs for at most eight players, so a game room that allows more
+        /// players moves to V3 tunnels: a static V3 tunnel if one can be picked, otherwise dynamic ones.
+        /// </summary>
+        private void EnsureTunnelModeSupportsPlayerLimit()
+        {
+            if (!IsHost || _tunnelMode != TunnelMode.V2Legacy || playerLimit <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+                return;
+
+            AddNotice(string.Format("Games of more than {0} players need V3 tunnels. Switching the tunnel mode.".L10N("Client:Main:V3TunnelsNeededForPlayerLimit"),
+                ProgramConstants.LEGACY_MAX_PLAYER_COUNT));
+
+            HandleTunnelModeChange(TunnelMode.V3Static, true, autoSelectTunnel: true);
+
+            if (tunnelHandler.CurrentTunnel?.Version != 3)
+                HandleTunnelModeChange(TunnelMode.V3Dynamic, true);
+
+            OnGameOptionChanged();
+            ClearReadyStatuses();
         }
 
         private void TunnelSelectionWindow_TunnelSelected(object sender, TunnelSelectedEventArgs e)
@@ -745,6 +769,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 channel.ChangeUserLimit(playerLimit, 10);
 
             BroadcastGameLobbySettings();
+            EnsureTunnelModeSupportsPlayerLimit();
 
             if (gameNameChanged)
             {
@@ -1234,6 +1259,13 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             {
                 // with V2 tunnels we get our ids from the tunnel server
                 // V3 tunnels register on the fly
+                if (tunnelHandler.CurrentTunnel?.Version == 2 && Players.Count > ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+                {
+                    AddNotice(string.Format("V2 tunnels support at most {0} players. Change the tunnel mode to V3 to start the game.".L10N("Client:Main:V2TunnelPlayerLimit"),
+                        ProgramConstants.LEGACY_MAX_PLAYER_COUNT), ERROR_MESSAGE_COLOR);
+                    return;
+                }
+
                 if (tunnelHandler.CurrentTunnel?.Version == 2)
                 {
                     AddNotice("Contacting V2 tunnel server...".L10N("Client:Main:ConnectingTunnelV2"));

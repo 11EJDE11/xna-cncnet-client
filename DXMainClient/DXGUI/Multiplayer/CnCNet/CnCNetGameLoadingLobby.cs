@@ -423,7 +423,8 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
         {
             tunnelSelectionWindow.Open(description,
                 tunnelHandler.CurrentTunnel,
-                _tunnelMode);
+                _tunnelMode,
+                allowLegacyTunnels: SGPlayers.Count <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT);
         }
 
         private void TunnelSelectionWindow_TunnelSelected(object sender, TunnelSelectedEventArgs e)
@@ -718,6 +719,14 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             if (_tunnelMode == TunnelMode.V3Dynamic && !_negotiator.AreAllNegotiationsSuccessful())
             {
                 AddNotice("Cannot start game: tunnel negotiations have not completed.".L10N("Client:Main:CannotStartNegotiationsIncomplete"), Color.Yellow);
+                return;
+            }
+
+            if ((_tunnelMode == TunnelMode.V2Legacy || tunnelHandler.CurrentTunnel?.Version == 2) &&
+                SGPlayers.Count > ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+            {
+                ShowTunnelSelectionWindow(string.Format("V2 tunnels support at most {0} players. Pick a V3 tunnel mode:".L10N("Client:Main:V2TunnelPlayerLimitPickV3"),
+                    ProgramConstants.LEGACY_MAX_PLAYER_COUNT));
                 return;
             }
 

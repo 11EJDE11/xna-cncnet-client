@@ -83,9 +83,12 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             ddMaxPlayers.Name = nameof(ddMaxPlayers);
             ddMaxPlayers.ClientRectangle = new Rectangle(tbGameName.X, tbGameName.Bottom + 20,
                 tbGameName.Width, 21);
-            for (int i = 8; i > 1; i--)
+            for (int i = ClientConfiguration.Instance.MaxPlayerCount; i > 1; i--)
                 ddMaxPlayers.AddItem(i.ToString());
-            ddMaxPlayers.SelectedIndex = 0;
+
+            // Default to the eight players games had before more were supported
+            ddMaxPlayers.SelectedIndex = Math.Max(0, ddMaxPlayers.Items.FindIndex(i => i.Text == ProgramConstants.LEGACY_MAX_PLAYER_COUNT.ToString()));
+            ddMaxPlayers.SelectedIndexChanged += DdMaxPlayers_SelectedIndexChanged;
 
             lblMaxPlayers = new XNALabel(WindowManager);
             lblMaxPlayers.Name = nameof(lblMaxPlayers);
@@ -267,8 +270,18 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             string password = Utilities.CalculateSHA1ForString(
                 savedMatch.GetGameID(string.Empty)).Substring(0, 10);
 
+            int savedPlayerCount = savedMatch.GetPlayerCount(2);
+
+            if (!IsTunnelModeAllowed(GetSelectedMode(), savedPlayerCount) || (selectedTunnel?.Version == 2 && savedPlayerCount > ProgramConstants.LEGACY_MAX_PLAYER_COUNT))
+            {
+                XNAMessageBox.Show(WindowManager, "V3 tunnels needed".L10N("Client:Main:V3TunnelsNeededTitle"),
+                    string.Format("V2 tunnels support at most {0} players. Pick a V3 tunnel mode in the advanced options to load this game.".L10N("Client:Main:V3TunnelsNeededToLoad"),
+                        ProgramConstants.LEGACY_MAX_PLAYER_COUNT));
+                return;
+            }
+
             GameCreationEventArgs ea = new GameCreationEventArgs(gameName,
-                savedMatch.GetPlayerCount(2), password,
+                savedPlayerCount, password,
                 selectedTunnel, ddSkillLevel.SelectedIndex);
             LoadedGameCreated?.Invoke(this, ea);
         }
@@ -293,10 +306,42 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
                 selectedTunnel = lbTunnelList.GetSelectedTunnel();
             }
 
+            int maxPlayers = int.Parse(ddMaxPlayers.SelectedItem.Text);
+
+            if (!IsTunnelModeAllowed(GetSelectedMode(), maxPlayers) || (selectedTunnel?.Version == 2 && maxPlayers > ProgramConstants.LEGACY_MAX_PLAYER_COUNT))
+                return;
+
             GameCreated?.Invoke(this,
-                new GameCreationEventArgs(gameName, int.Parse(ddMaxPlayers.SelectedItem.Text),
+                new GameCreationEventArgs(gameName, maxPlayers,
                     tbPassword.Text, selectedTunnel, ddSkillLevel.SelectedIndex)
             );
+        }
+
+        /// <summary>
+        /// V2 tunnels hand out player IDs for at most eight players.
+        /// </summary>
+        private static bool IsTunnelModeAllowed(TunnelMode mode, int maxPlayers)
+            => mode != TunnelMode.V2Legacy || maxPlayers <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT;
+
+        private int GetSelectedMaxPlayers()
+            => ddMaxPlayers.SelectedItem == null ? ProgramConstants.LEGACY_MAX_PLAYER_COUNT : int.Parse(ddMaxPlayers.SelectedItem.Text);
+
+        private void DdMaxPlayers_SelectedIndexChanged(object sender, EventArgs e) => UpdateLegacyTunnelAvailability(GetSelectedMaxPlayers());
+
+        /// <summary>
+        /// Disables the V2 tunnel mode for games of more than eight players, moving to static V3
+        /// tunnels if V2 was selected.
+        /// </summary>
+        private void UpdateLegacyTunnelAvailability(int maxPlayers)
+        {
+            bool allowLegacy = maxPlayers <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT;
+
+            XNADropDownItem legacyItem = ddTunnelMode.Items.Find(i => (TunnelMode)i.Tag == TunnelMode.V2Legacy);
+            if (legacyItem != null)
+                legacyItem.Selectable = allowLegacy;
+
+            if (!allowLegacy && GetSelectedMode() == TunnelMode.V2Legacy)
+                ddTunnelMode.SelectedIndex = ddTunnelMode.Items.FindIndex(i => (TunnelMode)i.Tag == TunnelMode.V3Static);
         }
 
         private void BtnDisplayAdvancedOptions_LeftClick(object sender, EventArgs e)
@@ -344,6 +389,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             ddTunnelMode.SelectedIndex = selectedIndex;
 
             DdTunnelMode_SelectedIndexChanged(this, EventArgs.Empty);
+            UpdateLegacyTunnelAvailability(GetSelectedMaxPlayers());
 
             btnLoadMPGame.AllowClick = AllowLoadingGame();
         }

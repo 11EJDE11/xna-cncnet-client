@@ -29,6 +29,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
 
         private CnCNetTunnel originalTunnel;
         private TunnelMode originalMode;
+        private bool allowLegacyTunnels = true;
 
         public override void Initialize()
         {
@@ -116,7 +117,11 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
         private void UpdateApplyButton()
         {
             var mode = GetSelectedMode();
-            if (mode == TunnelMode.V3Dynamic)
+            if (mode == TunnelMode.V2Legacy && !allowLegacyTunnels)
+            {
+                btnApply.AllowClick = false;
+            }
+            else if (mode == TunnelMode.V3Dynamic)
             {
                 btnApply.AllowClick = originalMode != TunnelMode.V3Dynamic;
             }
@@ -149,11 +154,21 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
         /// <summary>
         /// Opens the window with the given description, pre-selecting the current tunnel and mode.
         /// </summary>
-        public void Open(string description, CnCNetTunnel currentTunnel = null, TunnelMode currentMode = TunnelMode.V3Dynamic)
+        /// <param name="allowLegacyTunnels">Whether V2 tunnels can be picked. They support at most eight players.</param>
+        public void Open(string description, CnCNetTunnel currentTunnel = null, TunnelMode currentMode = TunnelMode.V3Dynamic,
+            bool allowLegacyTunnels = true)
         {
             lblDescription.Text = description;
             originalTunnel = currentTunnel;
             originalMode = currentMode;
+            this.allowLegacyTunnels = allowLegacyTunnels;
+
+            XNADropDownItem legacyItem = ddMode.Items.Find(i => (TunnelMode)i.Tag == TunnelMode.V2Legacy);
+            if (legacyItem != null)
+                legacyItem.Selectable = allowLegacyTunnels;
+
+            if (currentMode == TunnelMode.V2Legacy && !allowLegacyTunnels)
+                currentMode = TunnelMode.V3Static;
 
             ddMode.SelectedIndex = Math.Max(0, ddMode.Items.FindIndex(i => (TunnelMode)i.Tag == currentMode));
 
