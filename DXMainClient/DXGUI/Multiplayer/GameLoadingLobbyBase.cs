@@ -57,6 +57,15 @@ namespace DTAClient.DXGUI.Multiplayer
         protected XNAPanel panelPlayers;
         protected XNALabel[] lblPlayerNames;
 
+        private const int PLAYER_NAME_ROW_HEIGHT = 30;
+        private const int PLAYER_NAME_MARGIN = 9;
+        private const int PLAYER_NAME_SECOND_COLUMN_X = 190;
+
+        /// <summary>The number of player name rows the panel shows at once; more rows scroll.</summary>
+        private const int VISIBLE_PLAYER_NAME_ROWS = 4;
+
+        private LobbyScrollPanel playersScrollPanel;
+
         private XNALabel lblMapName;
         protected XNALabel lblMapNameValue;
         private XNALabel lblGameMode;
@@ -103,21 +112,26 @@ namespace DTAClient.DXGUI.Multiplayer
             AddChild(lblDescription);
             AddChild(panelPlayers);
 
-            lblPlayerNames = new XNALabel[8];
-            for (int i = 0; i < 8; i++)
+            // Saved games of many players have more names than fit, so the names scroll
+            playersScrollPanel = new LobbyScrollPanel(WindowManager);
+            playersScrollPanel.Name = nameof(playersScrollPanel);
+            playersScrollPanel.ClientRectangle = new Rectangle(0, 0, panelPlayers.Width, panelPlayers.Height);
+            playersScrollPanel.ScrollStep = PLAYER_NAME_ROW_HEIGHT;
+            playersScrollPanel.OverscrollMargin = new Point(0, PLAYER_NAME_MARGIN);
+            panelPlayers.AddChild(playersScrollPanel);
+
+            int maxPlayerCount = ClientConfiguration.Instance.MaxPlayerCount;
+            lblPlayerNames = new XNALabel[maxPlayerCount];
+            for (int i = 0; i < maxPlayerCount; i++)
             {
                 XNALabel lblPlayerName = new XNALabel(WindowManager);
                 lblPlayerName.Name = nameof(lblPlayerName) + i;
-
-                if (i < 4)
-                    lblPlayerName.ClientRectangle = new Rectangle(9, 9 + 30 * i, 0, 0);
-                else
-                    lblPlayerName.ClientRectangle = new Rectangle(190, 9 + 30 * (i - 4), 0, 0);
-
                 lblPlayerName.Text = string.Format("Player {0}".L10N("Client:Main:PlayerX"), i) + " ";
-                panelPlayers.AddChild(lblPlayerName);
+                playersScrollPanel.Content.AddChild(lblPlayerName);
                 lblPlayerNames[i] = lblPlayerName;
             }
+
+            LayoutPlayerNames(ProgramConstants.LEGACY_MAX_PLAYER_COUNT);
 
             lblMapName = new XNALabel(WindowManager);
             lblMapName.Name = nameof(lblMapName);
@@ -452,17 +466,7 @@ namespace DTAClient.DXGUI.Multiplayer
                 SGPlayers.Add(sgPlayer);
             }
 
-            for (int i = 0; i < SGPlayers.Count; i++)
-            {
-                lblPlayerNames[i].Enabled = true;
-                lblPlayerNames[i].Visible = true;
-            }
-
-            for (int i = SGPlayers.Count; i < 8; i++)
-            {
-                lblPlayerNames[i].Enabled = false;
-                lblPlayerNames[i].Visible = false;
-            }
+            LayoutPlayerNames(SGPlayers.Count);
 
             List<string> timestamps = SavedGameManager.GetSaveGameTimestamps();
             timestamps.Reverse(); // Most recent saved game first
@@ -476,9 +480,34 @@ namespace DTAClient.DXGUI.Multiplayer
             isSettingUp = false;
         }
 
+        /// <summary>
+        /// Shows the given number of player names in two columns, filling the first column first.
+        /// Up to eight names fit without scrolling, as four rows of two.
+        /// </summary>
+        private void LayoutPlayerNames(int playerCount)
+        {
+            playerCount = Math.Min(playerCount, lblPlayerNames.Length);
+            int rowCount = Math.Max(VISIBLE_PLAYER_NAME_ROWS, (playerCount + 1) / 2);
+
+            for (int i = 0; i < lblPlayerNames.Length; i++)
+            {
+                XNALabel lblPlayerName = lblPlayerNames[i];
+                int column = i / rowCount;
+                int row = i % rowCount;
+
+                lblPlayerName.ClientRectangle = new Rectangle(column == 0 ? PLAYER_NAME_MARGIN : PLAYER_NAME_SECOND_COLUMN_X,
+                    PLAYER_NAME_MARGIN + (PLAYER_NAME_ROW_HEIGHT * row), lblPlayerName.Width, lblPlayerName.Height);
+                lblPlayerName.Enabled = i < playerCount;
+                lblPlayerName.Visible = i < playerCount;
+            }
+
+            playersScrollPanel.RefreshContentSize();
+            playersScrollPanel.ScrollToTop();
+        }
+
         protected void CopyPlayerDataToUI()
         {
-            for (int i = 0; i < SGPlayers.Count; i++)
+            for (int i = 0; i < SGPlayers.Count && i < lblPlayerNames.Length; i++)
             {
                 SavedGamePlayer sgPlayer = SGPlayers[i];
 

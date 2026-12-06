@@ -453,7 +453,7 @@ namespace ClientCore.Statistics
             if (ms.Players.All(ps => ps.Team == localPlayer.Team))
                 return -1; // Discard matches that had no enemies
 
-            int[] teamMemberCounts = new int[5];
+            int[] teamMemberCounts = new int[ProgramConstants.TEAMS.Count + 1];
             int lowestEnemyAILevel = 2;
             int highestAllyAILevel = 0;
 
@@ -490,7 +490,7 @@ namespace ClientCore.Statistics
             // as the local player's team
             int allyCount = teamMemberCounts[localPlayer.Team];
 
-            for (int i = 1; i < 5; i++)
+            for (int i = 1; i < teamMemberCounts.Length; i++)
             {
                 if (i == localPlayer.Team)
                     continue;
@@ -541,7 +541,7 @@ namespace ClientCore.Statistics
                 if (!localPlayer.Won)
                     continue;
 
-                int[] teamMemberCounts = new int[5];
+                int[] teamMemberCounts = new int[ProgramConstants.TEAMS.Count + 1];
 
                 ms.Players.FindAll(ps => !ps.WasSpectator).ForEach(ps => teamMemberCounts[ps.Team]++);
 
@@ -549,7 +549,7 @@ namespace ClientCore.Statistics
                 {
                     int lowestEnemyTeamMemberCount = int.MaxValue;
 
-                    for (int i = 1; i < 5; i++)
+                    for (int i = 1; i < teamMemberCounts.Length; i++)
                     {
                         if (i != localPlayer.Team && teamMemberCounts[i] > 0)
                         {
@@ -598,7 +598,7 @@ namespace ClientCore.Statistics
                 if (localPlayer == null || !localPlayer.Won)
                     continue;
 
-                int[] teamMemberCounts = new int[5];
+                int[] teamMemberCounts = new int[ProgramConstants.TEAMS.Count + 1];
                 int lowestEnemyAILevel = 2;
                 int highestAllyAILevel = 0;
 
@@ -638,7 +638,7 @@ namespace ClientCore.Statistics
                     int allyCount = teamMemberCounts[localPlayer.Team];
                     bool pass = true;
 
-                    for (int i = 1; i < 5; i++)
+                    for (int i = 1; i < teamMemberCounts.Length; i++)
                     {
                         if (i == localPlayer.Team)
                             continue;
@@ -659,7 +659,7 @@ namespace ClientCore.Statistics
 
                     // Check that there is a team other than the players' team that is at least as large
                     pass = false;
-                    for (int i = 1; i < 5; i++)
+                    for (int i = 1; i < teamMemberCounts.Length; i++)
                     {
                         if (i == localPlayer.Team)
                             continue;

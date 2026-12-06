@@ -178,7 +178,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 indicatorPlayerReady.ClientRectangle = new Rectangle(statusIndicatorX, ddPlayerTeams[i].Y + statusIndicatorY,
                     0, 0);
 
-                PlayerOptionsPanel.AddChild(indicatorPlayerReady);
+                PlayerOptionRows[i].AddChild(indicatorPlayerReady);
 
                 StatusIndicators[i] = indicatorPlayerReady;
 

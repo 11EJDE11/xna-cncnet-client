@@ -46,7 +46,14 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             public static implicit operator Rank(int value) => new Rank(value);
         }
 
-        protected const int MAX_PLAYER_COUNT = 8;
+        /// <summary>
+        /// The most players any lobby can hold, from the client configuration. A lobby can allow
+        /// fewer; see <see cref="MaxPlayerCount"/>.
+        /// </summary>
+        protected static readonly int MAX_PLAYER_COUNT = ClientConfiguration.Instance.MaxPlayerCount;
+
+        /// <summary>The number of player option rows shown at once; the rest are scrolled to.</summary>
+        private const int DEFAULT_VISIBLE_PLAYER_OPTION_ROWS = 8;
         protected const int PLAYER_OPTION_VERTICAL_MARGIN = 12;
         protected const int PLAYER_OPTION_HORIZONTAL_MARGIN = 3;
         protected const int PLAYER_OPTION_CAPTION_Y = 6;
@@ -158,6 +165,14 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         protected Map Map => GameModeMap?.Map;
         protected GameMode GameMode => GameModeMap?.GameMode;
 
+        /// <summary>The scrolling panel that holds the player option rows.</summary>
+        protected LobbyScrollPanel PlayerOptionsScrollPanel;
+
+        /// <summary>One panel per player slot that holds that slot's option drop-downs.</summary>
+        protected XNAPanel[] PlayerOptionRows;
+
+        private int visiblePlayerOptionRowCount = DEFAULT_VISIBLE_PLAYER_OPTION_ROWS;
+
         protected XNAClientDropDown[] ddPlayerNames;
         protected XNAClientDropDown[] ddPlayerSides;
         protected XNAClientColorDropDown[] ddPlayerColors;
@@ -220,6 +235,12 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// The maximum number of players allowed in this lobby.
         /// </summary>
         protected virtual int MaxPlayerCount => MAX_PLAYER_COUNT;
+
+        /// <summary>
+        /// The number of player slots in this lobby: its player limit, but at least eight, because AI
+        /// players could always fill a game up to eight players whatever the limit.
+        /// </summary>
+        protected int PlayerSlotCount => Math.Min(MAX_PLAYER_COUNT, Math.Max(ProgramConstants.LEGACY_MAX_PLAYER_COUNT, MaxPlayerCount));
 
         protected List<int[]> RandomSelectors = new List<int[]>();
 
@@ -1168,6 +1189,19 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             int teamWidth = ConfigIni.GetIntValue(Name, "TeamWidth", 46);
             int locationX = ConfigIni.GetIntValue(Name, "PlayerOptionLocationX", 25);
             int locationY = ConfigIni.GetIntValue(Name, "PlayerOptionLocationY", 24);
+            visiblePlayerOptionRowCount = Math.Max(1, ConfigIni.GetIntValue(Name, "PlayerOptionVisibleRows", DEFAULT_VISIBLE_PLAYER_OPTION_ROWS));
+            int rowPitch = DROP_DOWN_HEIGHT + playerOptionVecticalMargin;
+
+            // The rows scroll when there are more of them than fit; the captions above them stay.
+            PlayerOptionsScrollPanel = new LobbyScrollPanel(WindowManager);
+            PlayerOptionsScrollPanel.Name = nameof(PlayerOptionsScrollPanel);
+            PlayerOptionsScrollPanel.ClientRectangle = new Rectangle(0, locationY,
+                PlayerOptionsPanel.Width, rowPitch * visiblePlayerOptionRowCount);
+            PlayerOptionsScrollPanel.ScrollStep = rowPitch;
+            PlayerOptionsPanel.AddChild(PlayerOptionsScrollPanel);
+            ReadINIForControl(PlayerOptionsScrollPanel);
+
+            PlayerOptionRows = new XNAPanel[MAX_PLAYER_COUNT];
 
             // InitPlayerOptionDropdowns(136, 91, 79, 49, 46, new Point(25, 24));
 
@@ -1183,11 +1217,16 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             for (int i = MAX_PLAYER_COUNT - 1; i > -1; i--)
             {
+                var playerOptionRow = new XNAPanel(WindowManager);
+                playerOptionRow.Name = "pnlPlayerOptionRow" + i;
+                playerOptionRow.DrawBorders = false;
+                playerOptionRow.ClientRectangle = new Rectangle(0, rowPitch * i, PlayerOptionsPanel.Width, DROP_DOWN_HEIGHT);
+                PlayerOptionsScrollPanel.Content.AddChild(playerOptionRow);
+                PlayerOptionRows[i] = playerOptionRow;
+
                 var ddPlayerName = new XNAClientDropDown(WindowManager);
                 ddPlayerName.Name = "ddPlayerName" + i;
-                ddPlayerName.ClientRectangle = new Rectangle(locationX,
-                    locationY + (DROP_DOWN_HEIGHT + playerOptionVecticalMargin) * i,
-                    playerNameWidth, DROP_DOWN_HEIGHT);
+                ddPlayerName.ClientRectangle = new Rectangle(locationX, 0, playerNameWidth, DROP_DOWN_HEIGHT);
                 ddPlayerName.AddItem(String.Empty);
                 ProgramConstants.AI_PLAYER_NAMES.ForEach(ddPlayerName.AddItem);
                 ddPlayerName.AllowDropDown = true;
@@ -1255,17 +1294,20 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 ddPlayerStarts[i] = ddPlayerStart;
                 ddPlayerTeams[i] = ddPlayerTeam;
 
-                PlayerOptionsPanel.AddChild(ddPlayerName);
-                PlayerOptionsPanel.AddChild(ddPlayerSide);
-                PlayerOptionsPanel.AddChild(ddPlayerColor);
-                PlayerOptionsPanel.AddChild(ddPlayerStart);
-                PlayerOptionsPanel.AddChild(ddPlayerTeam);
+                playerOptionRow.AddChild(ddPlayerName);
+                playerOptionRow.AddChild(ddPlayerSide);
+                playerOptionRow.AddChild(ddPlayerColor);
+                playerOptionRow.AddChild(ddPlayerStart);
+                playerOptionRow.AddChild(ddPlayerTeam);
 
-                ReadINIForControl(ddPlayerName);
-                ReadINIForControl(ddPlayerSide);
-                ReadINIForControl(ddPlayerColor);
-                ReadINIForControl(ddPlayerStart);
-                ReadINIForControl(ddPlayerTeam);
+                ReadINIForPlayerOptionControl(ddPlayerName, "ddPlayerName", i);
+                ReadINIForPlayerOptionControl(ddPlayerSide, "ddPlayerSide", i);
+                ReadINIForPlayerOptionControl(ddPlayerColor, "ddPlayerColor", i);
+                ReadINIForPlayerOptionControl(ddPlayerStart, "ddPlayerStart", i);
+                ReadINIForPlayerOptionControl(ddPlayerTeam, "ddPlayerTeam", i);
+
+                // Wide enough for the row's controls but not for a horizontal scroll bar.
+                playerOptionRow.Width = playerOptionRow.Children.Max(c => c.Right);
             }
 
             var lblName = GeneratePlayerOptionCaption("lblName", "PLAYER".L10N("Client:Main:PlayerOptionPlayer"), ddPlayerNames[0].X, playerOptionCaptionLocationY);
@@ -1300,7 +1342,50 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 btnPlayerExtraOptionsOpen.LeftClick += BtnPlayerExtraOptions_LeftClick;
             }
 
+            RefreshPlayerOptionRows();
             CheckDisallowedSides();
+        }
+
+        /// <summary>
+        /// Reads the INI section of a player option control. Layouts written for eight players define
+        /// sections for rows 0 to 7 only, so the later rows use a copy of the first row's section.
+        /// </summary>
+        private void ReadINIForPlayerOptionControl(XNAControl control, string controlNamePrefix, int playerIndex)
+        {
+            if (playerIndex >= ProgramConstants.LEGACY_MAX_PLAYER_COUNT && !ConfigIni.SectionExists(control.Name))
+            {
+                IniSection firstRowSection = ConfigIni.GetSection(controlNamePrefix + "0");
+
+                if (firstRowSection != null)
+                {
+                    var rowSection = new IniSection(control.Name);
+
+                    foreach (var kvp in firstRowSection.Keys)
+                        rowSection.AddKey(kvp.Key, kvp.Value);
+
+                    ConfigIni.AddSection(rowSection);
+                }
+            }
+
+            ReadINIForControl(control);
+        }
+
+        /// <summary>
+        /// Shows as many player option rows as the lobby allows players, but at least as many as
+        /// fit in the panel, so that the list looks the same as it did with eight rows.
+        /// </summary>
+        protected void RefreshPlayerOptionRows()
+        {
+            if (PlayerOptionRows == null)
+                return;
+
+            int rowCount = Math.Max(visiblePlayerOptionRowCount, Math.Max(PlayerSlotCount, Players.Count + AIPlayers.Count));
+
+            for (int i = 0; i < PlayerOptionRows.Length; i++)
+            {
+                PlayerOptionRows[i].Visible = i < rowCount;
+                PlayerOptionRows[i].Enabled = i < rowCount;
+            }
         }
 
         private XNALabel GeneratePlayerOptionCaption(string name, string text, int x, int y)
@@ -1927,7 +2012,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// <returns>The number of human player teams in the game.</returns>
         private int GetPvPTeamCount()
         {
-            int[] teamPlayerCounts = new int[4];
+            int[] teamPlayerCounts = new int[ProgramConstants.TEAMS.Count];
             int playerTeamCount = 0;
 
             foreach (PlayerInfo pInfo in Players)
@@ -2069,6 +2154,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             foreach (GameLobbyDropDown dropDown in DropDowns)
                 dropDown.ApplyMapCode(mapIni, GameMode);
 
+            // On maps of more than eight players the spawner takes waypoints 0 to MaxPlayer - 1 as starting
+            // locations. MPMaps.ini can override the map's own player count, so pass on the count the client uses.
+            if (Map.StartingWaypointCount > ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+                mapIni.SetIntValue("Basic", "MaxPlayer", Map.StartingWaypointCount);
+
             mapIni.MoveSectionToFirst("MultiplayerDialogSettings"); // Required by YR
 
             CopySupplementalMapFiles(mapIni);
@@ -2167,6 +2257,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             var stackedStartingWaypoints = new Dictionary<int, int>();
 
+            // The waypoints the game takes as starting locations on this map
+            int startingWaypointCount = Map.StartingWaypointCount;
+
             if (RemoveStartingLocations)
             {
                 if (GameModeMap.EnforceMaxPlayers)
@@ -2180,7 +2273,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 // TODO implement IniSection.RemoveKey in Rampastring.Tools, then
                 // remove implementation that depends on internal implementation
                 // of IniSection
-                for (int i = 0; i <= 7; i++)
+                for (int i = 0; i < startingWaypointCount; i++)
                 {
                     int index = waypointSection.Keys.FindIndex(k => !string.IsNullOrEmpty(k.Key) && k.Key == i.ToString());
                     if (index > -1)
@@ -2196,14 +2289,15 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             // and make additional players in the same start loc start from the new
             // starting locations instead.
 
-            // As an additional restriction, players can only start from waypoints 0 to 7.
+            // As an additional restriction, players can only start from the map's starting
+            // waypoints (0 to 7, or up to the map's player count on larger maps).
             // That means that if the map already has too many starting waypoints,
             // we need to move existing (but un-occupied) starting waypoints to point
             // to the stacked locations so we can spawn the players there.
 
 
             // Check for stacked starting locations (locations with more than 1 player on it)
-            bool[] startingLocationUsed = new bool[MAX_PLAYER_COUNT];
+            bool[] startingLocationUsed = new bool[Math.Max(startingWaypointCount, MAX_PLAYER_COUNT)];
             bool stackedStartingLocations = false;
             foreach (PlayerHouseInfo houseInfo in houseInfos)
             {
@@ -2240,7 +2334,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 {
                     // Find first unused starting location index
                     int unusedLocation = -1;
-                    for (int i = 0; i < startingLocationUsed.Length; i++)
+                    for (int i = 0; i < startingWaypointCount; i++)
                     {
                         if (!startingLocationUsed[i])
                         {
@@ -2584,9 +2678,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 ddPlayerTeams[ddIndex].AllowDropDown = false;
             }
 
-            if (allowOptionsChange && Players.Count + AIPlayers.Count < MAX_PLAYER_COUNT)
+            if (allowOptionsChange && Players.Count + AIPlayers.Count < PlayerSlotCount)
                 ddPlayerNames[Players.Count + AIPlayers.Count].AllowDropDown = true;
 
+            RefreshPlayerOptionRows();
             MapPreviewBox.UpdateStartingLocationTexts();
             UpdateMapPreviewBoxEnabledStatus();
 
@@ -2723,7 +2818,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
                 ddStart.AddItem("???");
 
-                int maxLocation = GameModeMap.MaxPlayers == 0 ? 0 : (GameModeMap.AllowedStartingLocations.Max() == GameModeMap.MaxPlayers ? GameModeMap.MaxPlayers : MAX_PLAYER_COUNT);
+                // With non-sequential starting locations, list every starting waypoint and disable the unused ones
+                int maxLocation = GameModeMap.MaxPlayers == 0 ? 0 : (GameModeMap.AllowedStartingLocations.Max() == GameModeMap.MaxPlayers
+                    ? GameModeMap.MaxPlayers
+                    : Math.Max(GameModeMap.AllowedStartingLocations.Max(), Map.StartingWaypointCount));
                 for (int i = 1; i <= maxLocation; i++)
                 {
                     if (GameModeMap.AllowedStartingLocations.Contains(i))
@@ -2886,7 +2984,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 return Rank.None;
 
             // These variables are used by both the skirmish and multiplayer code paths
-            int[] teamMemberCounts = new int[5];
+            int[] teamMemberCounts = new int[ProgramConstants.TEAMS.Count + 1];
             int lowestEnemyAILevel = 2;
             int highestAllyAILevel = 0;
 
@@ -2959,7 +3057,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 // as the human players' team
                 int allyCount = teamMemberCounts[localPlayer.TeamId];
 
-                for (int i = 1; i < 5; i++)
+                for (int i = 1; i < teamMemberCounts.Length; i++)
                 {
                     if (i == localPlayer.TeamId)
                         continue;
@@ -2995,7 +3093,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 // as the local player's team
                 int allyCount = teamMemberCounts[localPlayer.TeamId];
 
-                for (int i = 1; i < 5; i++)
+                for (int i = 1; i < teamMemberCounts.Length; i++)
                 {
                     if (i == localPlayer.TeamId)
                         continue;
@@ -3009,7 +3107,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
                 // Check that there is a team other than the players' team that is at least as large
                 bool pass = false;
-                for (int i = 1; i < 5; i++)
+                for (int i = 1; i < teamMemberCounts.Length; i++)
                 {
                     if (i == localPlayer.TeamId)
                         continue;

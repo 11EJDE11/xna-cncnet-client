@@ -580,7 +580,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             discordHandler.UpdatePresence(
                 Map.UntranslatedName, GameMode.UntranslatedUIName, "LAN",
-                currentState, Players.Count, 8, side,
+                currentState, Players.Count, MAX_PLAYER_COUNT, side,
                 "LAN Game", IsHost, false, Locked, resetTimer);
         }
 
@@ -1003,7 +1003,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (!(start == 0 || (GameModeMap?.AllowedStartingLocations?.Contains(start) ?? true)))
                 return;
 
-            if (team < 0 || team > 4)
+            if (team < 0 || team > ProgramConstants.TEAMS.Count)
                 return;
 
             if (side != pInfo.SideId
@@ -1064,7 +1064,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 if (start < 0 || start > MAX_PLAYER_COUNT)
                     return;
 
-                if (team < 0 || team > 4)
+                if (team < 0 || team > ProgramConstants.TEAMS.Count)
                     return;
 
                 if (!NameValidator.IsValidLANPlayerName(name) && aiLevel < 0)

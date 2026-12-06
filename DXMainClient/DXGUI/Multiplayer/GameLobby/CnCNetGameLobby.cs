@@ -1068,7 +1068,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             PlayerInfo pInfo = new PlayerInfo(e.User.IRCUser.Name);
             Players.Add(pInfo);
 
-            while (Players.Count + AIPlayers.Count > MAX_PLAYER_COUNT && AIPlayers.Count > 0)
+            while (Players.Count + AIPlayers.Count > PlayerSlotCount && AIPlayers.Count > 0)
                 AIPlayers.RemoveAt(AIPlayers.Count - 1);
 
             sndJoinSound.Play();
@@ -1497,7 +1497,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (start != 0 && GameModeMap?.AllowedStartingLocations.Contains(start) != true)
                 return;
 
-            if (team < 0 || team > 4)
+            if (team < 0 || team > ProgramConstants.TEAMS.Count)
                 return;
 
             if (side != pInfo.SideId
@@ -1689,7 +1689,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 if (start < 0 || start > MAX_PLAYER_COUNT)
                     return;
 
-                if (team < 0 || team > 4)
+                if (team < 0 || team > ProgramConstants.TEAMS.Count)
                     return;
 
                 pInfo.TeamId = byteArray[0];
