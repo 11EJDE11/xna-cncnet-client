@@ -19,4 +19,9 @@
   <ItemGroup>
     <None Include="Launch\Golden\**\*.ini" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The lobby's player extra options message, which has no UI dependencies. -->
+    <Compile Include="..\DXMainClient\Domain\Multiplayer\PlayerExtraOptions.cs" Link="Linked\PlayerExtraOptions.cs" />
+    <Compile Include="..\DXMainClient\Domain\Multiplayer\TeamStartMapping.cs" Link="Linked\TeamStartMapping.cs" />
+  </ItemGroup>
 </Project>
