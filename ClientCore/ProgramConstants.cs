@@ -110,7 +110,20 @@ namespace ClientCore
             return "";
         }
 
-        public static readonly List<string> TEAMS = new List<string> { "A", "B", "C", "D" };
+        public static readonly List<string> TEAMS = new List<string> { "A", "B", "C", "D", "E", "F", "G", "H" };
+
+        /// <summary>
+        /// The most players (humans, AI and spectators) a game can have. With the Neutral and
+        /// Special houses this fills the 32 house IDs a 32-bit house mask can hold.
+        /// </summary>
+        public const int MAX_PLAYER_COUNT_LIMIT = 30;
+
+        /// <summary>
+        /// The player limit the games had before more players were supported. V2 tunnels hand out at
+        /// most this many player IDs, and maps that declare this many players or fewer keep their
+        /// starting locations on waypoints 0 to 7.
+        /// </summary>
+        public const int LEGACY_MAX_PLAYER_COUNT = 8;
 
         // Static fields might be initialized before the translation file is loaded. Change to readonly properties here.
         public static List<string> AI_PLAYER_NAMES => new List<string> { "Easy AI".L10N("Client:Main:EasyAIName"), "Medium AI".L10N("Client:Main:MediumAIName"), "Hard AI".L10N("Client:Main:HardAIName") };

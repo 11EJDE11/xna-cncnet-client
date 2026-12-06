@@ -22,7 +22,7 @@ public static class SpawnIniWriter
     // Replays only record new games, so playback never needs to load a save or write a replay.
     private static readonly string[] blockedReplaySettingsKeys = ["LoadSaveGame", "SaveGameName", "ReplayFileOut"];
 
-    private static readonly string[] coopHouseAllyKeySuffixes = ["One", "Two", "Three", "Four", "Five", "Six", "Seven"];
+    private static readonly string[] spelledHouseAllyKeySuffixes = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
 
     /// <summary>Builds spawn.ini for a new match.</summary>
     public static IniFile WriteMatch(MatchLaunchRequest request, SpawnIniDialect dialect)
@@ -311,7 +311,7 @@ public static class SpawnIniWriter
 
         if (request.Coop != null)
         {
-            WriteCoopHouses(spawnIni, request.Coop, totalPlayerCount, request.AIs.Count, dialect);
+            WriteCoopHouses(spawnIni, request.Coop, totalPlayerCount, request.AIs.Count, UsesNumberedHouseAllyKeys(request), dialect);
 
             int coopHouseCount = request.Coop.AllyHouses.Count + request.Coop.EnemyHouses.Count;
             neutralHouseIndex += coopHouseCount;
@@ -329,7 +329,7 @@ public static class SpawnIniWriter
     }
 
     private static void WriteCoopHouses(IniFile spawnIni, CoopSetup coop, int totalPlayerCount, int aiPlayerCount,
-        SpawnIniDialect dialect)
+        bool numberedAllyKeys, SpawnIniDialect dialect)
     {
         IReadOnlyList<CoopHouse> allyHouses = coop.AllyHouses;
         IReadOnlyList<CoopHouse> enemyHouses = coop.EnemyHouses;
@@ -359,9 +359,9 @@ public static class SpawnIniWriter
                     continue;
 
                 spawnIni.SetIntValue("Multi" + aMultiId + "_Alliances",
-                    "HouseAlly" + coopHouseAllyKeySuffixes[allyIndex], dialect.GetAllianceHouseId(allyMultiIndex + 1));
+                    GetHouseAllyKey(allyIndex, numberedAllyKeys), dialect.GetAllianceHouseId(allyMultiIndex + 1));
                 spawnIni.SetIntValue("Multi" + (allyMultiIndex + 1) + "_Alliances",
-                    "HouseAlly" + coopHouseAllyKeySuffixes[totalPlayerCount + i - 1], dialect.GetAllianceHouseId(aMultiId));
+                    GetHouseAllyKey(totalPlayerCount + i - 1, numberedAllyKeys), dialect.GetAllianceHouseId(aMultiId));
                 allyIndex++;
             }
         }
@@ -380,7 +380,7 @@ public static class SpawnIniWriter
                     continue;
 
                 spawnIni.SetIntValue("Multi" + eMultiId + "_Alliances",
-                    "HouseAlly" + coopHouseAllyKeySuffixes[allyIndex], dialect.GetAllianceHouseId(allyMultiIndex + 1));
+                    GetHouseAllyKey(allyIndex, numberedAllyKeys), dialect.GetAllianceHouseId(allyMultiIndex + 1));
                 allyIndex++;
             }
         }
@@ -453,7 +453,8 @@ public static class SpawnIniWriter
     private static void WriteAlliances(IniFile spawnIni, MatchLaunchRequest request, List<int> humanMultiOrder,
         SpawnIniDialect dialect)
     {
-        var teamMultiIds = new List<int>[] { new(), new(), new(), new() };
+        var teamMultiIds = Enumerable.Range(0, ProgramConstants.TEAMS.Count).Select(_ => new List<int>()).ToArray();
+        bool numberedAllyKeys = UsesNumberedHouseAllyKeys(request);
 
         for (int pId = 0; pId < request.Humans.Count; pId++)
         {
@@ -472,10 +473,10 @@ public static class SpawnIniWriter
         }
 
         foreach (List<int> team in teamMultiIds)
-            WriteTeamAlliances(spawnIni, team, dialect);
+            WriteTeamAlliances(spawnIni, team, numberedAllyKeys, dialect);
     }
 
-    private static void WriteTeamAlliances(IniFile spawnIni, List<int> teamMultiIds, SpawnIniDialect dialect)
+    private static void WriteTeamAlliances(IniFile spawnIni, List<int> teamMultiIds, bool numberedAllyKeys, SpawnIniDialect dialect)
     {
         foreach (int houseId in teamMultiIds)
         {
@@ -492,14 +493,38 @@ public static class SpawnIniWriter
                 }
 
                 spawnIni.SetIntValue("Multi" + houseId + "_Alliances",
-                    "HouseAlly" + GetHouseAllyKeySuffix(selfFound ? allyId - 1 : allyId),
+                    GetHouseAllyKey(selfFound ? allyId - 1 : allyId, numberedAllyKeys),
                     dialect.GetAllianceHouseId(allyHouseId));
             }
         }
     }
 
-    private static string GetHouseAllyKeySuffix(int allyIndex)
-        => allyIndex < coopHouseAllyKeySuffixes.Length ? coopHouseAllyKeySuffixes[allyIndex] : "None" + allyIndex;
+    /// <summary>
+    /// Whether the alliance keys are numbered (HouseAlly1, HouseAlly2, ...) instead of spelled out
+    /// (HouseAllyOne ... HouseAllyEight). The spelled keys stop at eight, so games with more houses
+    /// need the numbered keys, which only spawners that support more than eight players read.
+    /// Smaller games keep the spelled keys so that every spawner can read them.
+    /// </summary>
+    private static bool UsesNumberedHouseAllyKeys(MatchLaunchRequest request)
+    {
+        int houseCount = request.Humans.Count + request.AIs.Count;
+
+        if (request.Coop != null)
+            houseCount += request.Coop.AllyHouses.Count + request.Coop.EnemyHouses.Count;
+
+        return houseCount > ProgramConstants.LEGACY_MAX_PLAYER_COUNT;
+    }
+
+    /// <summary>Gets the key of a house's ally in a MultiN_Alliances section, by the ally's 0-based position in that section.</summary>
+    private static string GetHouseAllyKey(int allyIndex, bool numbered)
+    {
+        if (numbered)
+            return "HouseAlly" + SpawnOptionLayer.FormatInt(allyIndex + 1);
+
+        return allyIndex < spelledHouseAllyKeySuffixes.Length
+            ? "HouseAlly" + spelledHouseAllyKeySuffixes[allyIndex]
+            : "HouseAllyNone" + SpawnOptionLayer.FormatInt(allyIndex);
+    }
 
     private static void WriteSpawnLocations(IniFile spawnIni, MatchLaunchRequest request, List<int> humanMultiOrder)
     {

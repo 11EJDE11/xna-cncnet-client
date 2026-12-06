@@ -172,4 +172,174 @@ public class SpawnIniWriterMatchTests
         Assert.False(noTunnel.SectionExists("Tunnel"));
         Assert.Equal(4, noTunnel.GetIntValue("Settings", "GameID", 0));
     }
+
+    /// <summary>
+    /// 20 humans and 10 AI players on 8 teams. Humans are given colors in reverse order, so their
+    /// MultiN houses follow the color order rather than the order they joined in.
+    /// </summary>
+    private static MatchLaunchRequest ThirtyPlayers()
+    {
+        var humans = new List<HumanHouse>();
+
+        for (int i = 0; i < 20; i++)
+        {
+            humans.Add(new HumanHouse
+            {
+                Name = "Player" + i,
+                InternalSideIndex = i % 3,
+                ColorIndex = 29 - i,
+                StartingWaypoint = i,
+                TeamId = (i % 8) + 1,
+                IpAddress = "10.0.0." + (i + 1),
+                Port = 48000 - i,
+                IsSpectator = i == 19,
+            });
+        }
+
+        var ais = new List<AIHouse>();
+
+        for (int i = 0; i < 10; i++)
+        {
+            ais.Add(new AIHouse
+            {
+                InternalSideIndex = i % 3,
+                ColorIndex = i,
+                StartingWaypoint = 20 + i,
+                TeamId = ((20 + i) % 8) + 1,
+                HandicapLevel = i % 3,
+            });
+        }
+
+        return new MatchLaunchRequest
+        {
+            LocalPlayerName = "Player0",
+            Humans = humans,
+            AIs = ais,
+            ColorOrder = Enumerable.Range(0, 30).ToList(),
+        };
+    }
+
+    [Fact]
+    public void ThirtyPlayersFillOtherAndMultiSections()
+    {
+        IniFile spawnIni = SpawnIniWriter.WriteMatch(ThirtyPlayers(), tiberianSun);
+
+        Assert.Equal(20, spawnIni.GetIntValue("Settings", "PlayerCount", 0));
+        Assert.Equal(10, spawnIni.GetIntValue("Settings", "AIPlayers", 0));
+        Assert.Equal(29, spawnIni.GetIntValue("Settings", "Color", -1));
+
+        // The other humans, in the order they are listed.
+        for (int otherId = 1; otherId < 20; otherId++)
+        {
+            string section = "Other" + otherId;
+            Assert.Equal("Player" + otherId, spawnIni.GetStringValue(section, "Name", string.Empty));
+            Assert.Equal(29 - otherId, spawnIni.GetIntValue(section, "Color", -1));
+            Assert.Equal(48000 - otherId, spawnIni.GetIntValue(section, "Port", 0));
+        }
+
+        Assert.False(spawnIni.SectionExists("Other20"));
+
+        // Humans take Multi1..Multi20 in color order, so the last human to join is Multi1.
+        for (int multiId = 1; multiId <= 20; multiId++)
+        {
+            int humanIndex = 20 - multiId;
+            Assert.Equal(humanIndex, spawnIni.GetIntValue("SpawnLocations", "Multi" + multiId, -1));
+        }
+
+        Assert.True(spawnIni.GetBooleanValue("IsSpectator", "Multi1", false));
+        Assert.False(spawnIni.KeyExists("IsSpectator", "Multi2"));
+
+        // AI players follow the humans as Multi21..Multi30.
+        for (int aiId = 0; aiId < 10; aiId++)
+        {
+            string key = "Multi" + (21 + aiId);
+            Assert.Equal(aiId, spawnIni.GetIntValue("HouseColors", key, -1));
+            Assert.Equal(aiId % 3, spawnIni.GetIntValue("HouseCountries", key, -1));
+            Assert.Equal(aiId % 3, spawnIni.GetIntValue("HouseHandicaps", key, -1));
+            Assert.Equal(20 + aiId, spawnIni.GetIntValue("SpawnLocations", key, -1));
+        }
+
+        Assert.False(spawnIni.KeyExists("HouseColors", "Multi31"));
+    }
+
+    [Fact]
+    public void ThirtyPlayersUseNumberedAllianceKeys()
+    {
+        MatchLaunchRequest request = ThirtyPlayers();
+        IniFile spawnIni = SpawnIniWriter.WriteMatch(request, tiberianSun);
+
+        // Map every house to its team, by 0-based house ID.
+        var teamOfHouse = new Dictionary<int, int>();
+
+        for (int multiId = 1; multiId <= 20; multiId++)
+            teamOfHouse[multiId - 1] = request.Humans[20 - multiId].TeamId;
+
+        for (int aiId = 0; aiId < 10; aiId++)
+            teamOfHouse[20 + aiId] = request.AIs[aiId].TeamId;
+
+        for (int houseId = 0; houseId < 30; houseId++)
+        {
+            string section = "Multi" + (houseId + 1) + "_Alliances";
+            List<int> expectedAllies = teamOfHouse.Where(kvp => kvp.Value == teamOfHouse[houseId] && kvp.Key != houseId)
+                .Select(kvp => kvp.Key).OrderBy(id => id).ToList();
+
+            var allies = new List<int>();
+
+            for (int allyNumber = 1; spawnIni.KeyExists(section, "HouseAlly" + allyNumber); allyNumber++)
+                allies.Add(spawnIni.GetIntValue(section, "HouseAlly" + allyNumber, -1));
+
+            Assert.Equal(expectedAllies, allies.OrderBy(id => id).ToList());
+            Assert.False(spawnIni.KeyExists(section, "HouseAllyOne"));
+        }
+    }
+
+    [Fact]
+    public void EightPlayersKeepSpelledAllianceKeys()
+    {
+        var humans = new List<HumanHouse>();
+
+        for (int i = 0; i < 8; i++)
+            humans.Add(new HumanHouse { Name = "Player" + i, ColorIndex = i, StartingWaypoint = i, TeamId = 1 });
+
+        var request = new MatchLaunchRequest
+        {
+            LocalPlayerName = "Player0",
+            Humans = humans,
+            ColorOrder = colorOrder,
+        };
+
+        IniFile spawnIni = SpawnIniWriter.WriteMatch(request, tiberianSun);
+
+        Assert.Equal(1, spawnIni.GetIntValue("Multi1_Alliances", "HouseAllyOne", -1));
+        Assert.Equal(7, spawnIni.GetIntValue("Multi1_Alliances", "HouseAllySeven", -1));
+        Assert.Equal(6, spawnIni.GetIntValue("Multi8_Alliances", "HouseAllySeven", -1));
+        Assert.False(spawnIni.KeyExists("Multi1_Alliances", "HouseAlly1"));
+    }
+
+    [Fact]
+    public void TeamsEToHAreAlliances()
+    {
+        var request = new MatchLaunchRequest
+        {
+            LocalPlayerName = "A",
+            Humans =
+            [
+                new HumanHouse { Name = "A", ColorIndex = 0, TeamId = 5 },
+                new HumanHouse { Name = "B", ColorIndex = 1, TeamId = 8 },
+            ],
+            AIs =
+            [
+                new AIHouse { ColorIndex = 2, TeamId = 5 },
+                new AIHouse { ColorIndex = 3, TeamId = 8 },
+            ],
+            ColorOrder = colorOrder,
+        };
+
+        IniFile spawnIni = SpawnIniWriter.WriteMatch(request, tiberianSun);
+
+        Assert.Equal(2, spawnIni.GetIntValue("Multi1_Alliances", "HouseAllyOne", -1));
+        Assert.Equal(0, spawnIni.GetIntValue("Multi3_Alliances", "HouseAllyOne", -1));
+        Assert.Equal(3, spawnIni.GetIntValue("Multi2_Alliances", "HouseAllyOne", -1));
+        Assert.Equal(1, spawnIni.GetIntValue("Multi4_Alliances", "HouseAllyOne", -1));
+    }
 }
