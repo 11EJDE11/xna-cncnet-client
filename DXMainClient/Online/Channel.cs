@@ -4,7 +4,9 @@ using System;
 using System.Collections.Generic;
 using DTAClient.DXGUI;
 using ClientCore.Extensions;
+using ClientCore.Online;
 using System.Diagnostics;
+using System.Linq;
 
 namespace DTAClient.Online
 {
@@ -74,6 +76,10 @@ namespace DTAClient.Online
         public string Password { get; private set; }
 
         private readonly Connection connection;
+
+        private readonly CtcpChunkAssembler ctcpChunkAssembler = new();
+
+        private int nextCtcpMessageId;
 
         string _topic;
         public string Topic
@@ -176,6 +182,8 @@ namespace DTAClient.Online
 
         public void OnUserLeft(string userName)
         {
+            ctcpChunkAssembler.Forget(userName);
+
             if (users.Remove(userName))
             {
                 if (notifyOnUserListChange)
@@ -190,6 +198,8 @@ namespace DTAClient.Online
 
         public void OnUserQuitIRC(string userName)
         {
+            ctcpChunkAssembler.Forget(userName);
+
             if (users.Remove(userName))
             {
                 if (notifyOnUserListChange)
@@ -237,7 +247,13 @@ namespace DTAClient.Online
 
         public void OnCTCPReceived(string userName, string message)
         {
-            CTCPReceived?.Invoke(this, new ChannelCTCPEventArgs(userName, message));
+            // Long messages arrive in chunks; handle them once the last chunk is in.
+            string completeMessage = ctcpChunkAssembler.Add(userName, message);
+
+            if (completeMessage == null)
+                return;
+
+            CTCPReceived?.Invoke(this, new ChannelCTCPEventArgs(userName, completeMessage));
         }
 
         public void OnInvalidJoinPassword()
@@ -292,8 +308,18 @@ namespace DTAClient.Online
             char CTCPChar1 = (char)58;
             char CTCPChar2 = (char)01;
 
-            connection.QueueMessage(qmType, priority,
-                "NOTICE " + ChannelName + " " + CTCPChar1 + CTCPChar2 + message + CTCPChar2, replace);
+            // A message too long for one IRC line is split into chunks. The chunks are queued as
+            // one message, so they are sent together and a newer message of the same type
+            // replaces all of them.
+            IReadOnlyList<string> chunks = CtcpChunking.Split(message, nextCtcpMessageId);
+
+            if (chunks.Count > 1)
+                nextCtcpMessageId = (nextCtcpMessageId + 1) % CtcpChunking.MESSAGE_ID_LIMIT;
+
+            string command = string.Join("\r\n", chunks.Select(chunk =>
+                "NOTICE " + ChannelName + " " + CTCPChar1 + CTCPChar2 + chunk + CTCPChar2));
+
+            connection.QueueMessage(qmType, priority, command, replace);
         }
 
         /// <summary>
