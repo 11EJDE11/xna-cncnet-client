@@ -280,11 +280,11 @@ namespace ClientCore
         public int MaxNameLength => clientDefinitionsIni.GetIntValue(SETTINGS, "MaxNameLength", 16);
 
         /// <summary>
-        /// The most players (humans, AI and spectators) a game lobby allows.
-        /// Games above eight players need a spawner that supports them.
+        /// The most players (humans, AI and spectators) a game lobby allows, at most 30. More than
+        /// eight needs a spawner that supports them, so the default is eight.
         /// </summary>
         public int MaxPlayerCount => Math.Clamp(
-            clientDefinitionsIni.GetIntValue(SETTINGS, "MaxPlayerCount", ProgramConstants.MAX_PLAYER_COUNT_LIMIT),
+            clientDefinitionsIni.GetIntValue(SETTINGS, "MaxPlayerCount", ProgramConstants.LEGACY_MAX_PLAYER_COUNT),
             2, ProgramConstants.MAX_PLAYER_COUNT_LIMIT);
 
         public bool UseIsometricCells => clientDefinitionsIni.GetBooleanValue(SETTINGS, "UseIsometricCells", true);

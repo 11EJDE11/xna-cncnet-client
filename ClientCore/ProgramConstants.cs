@@ -110,7 +110,16 @@ namespace ClientCore
             return "";
         }
 
-        public static readonly List<string> TEAMS = new List<string> { "A", "B", "C", "D", "E", "F", "G", "H" };
+        /// <summary>The most teams a lobby can offer.</summary>
+        public const int MAX_TEAM_COUNT = 8;
+
+        private static readonly List<string> allTeams = new List<string> { "A", "B", "C", "D", "E", "F", "G", "H" };
+        private static readonly List<string> legacyTeams = new List<string> { "A", "B", "C", "D" };
+
+        /// <summary>
+        /// The teams the game lobbies offer: A to D, or A to H when the client allows more than eight players.
+        /// </summary>
+        public static List<string> TEAMS => ClientConfiguration.Instance.MaxPlayerCount > LEGACY_MAX_PLAYER_COUNT ? allTeams : legacyTeams;
 
         /// <summary>
         /// The most players (humans, AI and spectators) a game can have. With the Neutral and

@@ -112,22 +112,28 @@ namespace DTAClient.DXGUI.Multiplayer
             AddChild(lblDescription);
             AddChild(panelPlayers);
 
-            // Saved games of many players have more names than fit, so the names scroll
-            playersScrollPanel = new LobbyScrollPanel(WindowManager);
-            playersScrollPanel.Name = nameof(playersScrollPanel);
-            playersScrollPanel.ClientRectangle = new Rectangle(0, 0, panelPlayers.Width, panelPlayers.Height);
-            playersScrollPanel.ScrollStep = PLAYER_NAME_ROW_HEIGHT;
-            playersScrollPanel.OverscrollMargin = new Point(0, PLAYER_NAME_MARGIN);
-            panelPlayers.AddChild(playersScrollPanel);
+            int labelCount = Math.Max(ProgramConstants.LEGACY_MAX_PLAYER_COUNT, ClientConfiguration.Instance.MaxPlayerCount);
+            XNAControl playerNameParent = panelPlayers;
 
-            int maxPlayerCount = ClientConfiguration.Instance.MaxPlayerCount;
-            lblPlayerNames = new XNALabel[maxPlayerCount];
-            for (int i = 0; i < maxPlayerCount; i++)
+            // Saved games of more than eight players have more names than fit, so the names scroll
+            if (labelCount > ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+            {
+                playersScrollPanel = new LobbyScrollPanel(WindowManager);
+                playersScrollPanel.Name = nameof(playersScrollPanel);
+                playersScrollPanel.ClientRectangle = new Rectangle(0, 0, panelPlayers.Width, panelPlayers.Height);
+                playersScrollPanel.ScrollStep = PLAYER_NAME_ROW_HEIGHT;
+                playersScrollPanel.OverscrollMargin = new Point(0, PLAYER_NAME_MARGIN);
+                panelPlayers.AddChild(playersScrollPanel);
+                playerNameParent = playersScrollPanel.Content;
+            }
+
+            lblPlayerNames = new XNALabel[labelCount];
+            for (int i = 0; i < labelCount; i++)
             {
                 XNALabel lblPlayerName = new XNALabel(WindowManager);
                 lblPlayerName.Name = nameof(lblPlayerName) + i;
                 lblPlayerName.Text = string.Format("Player {0}".L10N("Client:Main:PlayerX"), i) + " ";
-                playersScrollPanel.Content.AddChild(lblPlayerName);
+                playerNameParent.AddChild(lblPlayerName);
                 lblPlayerNames[i] = lblPlayerName;
             }
 
@@ -501,8 +507,8 @@ namespace DTAClient.DXGUI.Multiplayer
                 lblPlayerName.Visible = i < playerCount;
             }
 
-            playersScrollPanel.RefreshContentSize();
-            playersScrollPanel.ScrollToTop();
+            playersScrollPanel?.RefreshContentSize();
+            playersScrollPanel?.ScrollToTop();
         }
 
         protected void CopyPlayerDataToUI()

@@ -11,7 +11,7 @@ namespace DTAClient.Domain.Multiplayer
 
         public const string NO_PLAYER = "x";
         public const string NO_TEAM = "-";
-        public static readonly List<string> TEAMS = new List<string>() { NO_PLAYER, NO_TEAM }.Concat(ProgramConstants.TEAMS).ToList();
+        public static List<string> TEAMS => new List<string>() { NO_PLAYER, NO_TEAM }.Concat(ProgramConstants.TEAMS).ToList();
 
         [JsonInclude]
         [JsonPropertyName("t")]

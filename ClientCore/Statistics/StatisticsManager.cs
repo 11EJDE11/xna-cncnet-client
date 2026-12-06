@@ -453,7 +453,7 @@ namespace ClientCore.Statistics
             if (ms.Players.All(ps => ps.Team == localPlayer.Team))
                 return -1; // Discard matches that had no enemies
 
-            int[] teamMemberCounts = new int[ProgramConstants.TEAMS.Count + 1];
+            int[] teamMemberCounts = new int[ProgramConstants.MAX_TEAM_COUNT + 1];
             int lowestEnemyAILevel = 2;
             int highestAllyAILevel = 0;
 
@@ -541,7 +541,7 @@ namespace ClientCore.Statistics
                 if (!localPlayer.Won)
                     continue;
 
-                int[] teamMemberCounts = new int[ProgramConstants.TEAMS.Count + 1];
+                int[] teamMemberCounts = new int[ProgramConstants.MAX_TEAM_COUNT + 1];
 
                 ms.Players.FindAll(ps => !ps.WasSpectator).ForEach(ps => teamMemberCounts[ps.Team]++);
 
@@ -598,7 +598,7 @@ namespace ClientCore.Statistics
                 if (localPlayer == null || !localPlayer.Won)
                     continue;
 
-                int[] teamMemberCounts = new int[ProgramConstants.TEAMS.Count + 1];
+                int[] teamMemberCounts = new int[ProgramConstants.MAX_TEAM_COUNT + 1];
                 int lowestEnemyAILevel = 2;
                 int highestAllyAILevel = 0;
 
