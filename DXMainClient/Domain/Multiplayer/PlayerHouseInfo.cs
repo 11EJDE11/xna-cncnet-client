@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
 using ClientCore;
-using ClientCore.Extensions;
+
+using Rampastring.Tools;
 
 namespace DTAClient.Domain.Multiplayer
 {
@@ -90,7 +91,12 @@ namespace DTAClient.Domain.Multiplayer
                 // The player has selected Random for their color
 
                 if (freeColors.Count == 0)
-                    throw new Exception("Not enough colors are available for all players.".L10N("Client:Main:NotEnoughColors"));
+                {
+                    // More players than colors: share a color rather than fail to start the game.
+                    Logger.Log("Not enough colors are available for all players, so a color is shared.");
+                    ColorIndex = mpColors[random.Next(0, mpColors.Count)].GameColorIndex;
+                    return;
+                }
 
                 int randomizedColorIndex = random.Next(0, freeColors.Count);
                 int actualColorId = freeColors[randomizedColorIndex];
