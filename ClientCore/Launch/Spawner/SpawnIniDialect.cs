@@ -22,20 +22,32 @@ public sealed class SpawnIniDialect
         Firestorm,
     }
 
-    private SpawnIniDialect(int allianceHouseIdOffset, AddonFlag addonFlag)
+    private SpawnIniDialect(int allianceHouseIdOffset, AddonFlag addonFlag, int maxPlayerCount)
     {
         this.allianceHouseIdOffset = allianceHouseIdOffset;
         this.addonFlag = addonFlag;
+        MaxPlayerCount = maxPlayerCount;
     }
 
-    public static SpawnIniDialect ForClientType(ClientType clientType) => clientType switch
+    /// <summary>
+    /// Gets the dialect of a game.
+    /// </summary>
+    /// <param name="clientType">The game.</param>
+    /// <param name="maxPlayerCount">The most players the game's spawner supports.</param>
+    public static SpawnIniDialect ForClientType(ClientType clientType, int maxPlayerCount = ProgramConstants.LEGACY_MAX_PLAYER_COUNT) => clientType switch
     {
         // Red Alert's multiplayer house IDs are shifted by +12 compared with the other games.
-        ClientType.RA => new SpawnIniDialect(11, AddonFlag.None),
-        ClientType.YR or ClientType.Ares => new SpawnIniDialect(-1, AddonFlag.Ra2Mode),
-        ClientType.TS => new SpawnIniDialect(-1, AddonFlag.Firestorm),
-        _ => new SpawnIniDialect(-1, AddonFlag.None),
+        ClientType.RA => new SpawnIniDialect(11, AddonFlag.None, maxPlayerCount),
+        ClientType.YR or ClientType.Ares => new SpawnIniDialect(-1, AddonFlag.Ra2Mode, maxPlayerCount),
+        ClientType.TS => new SpawnIniDialect(-1, AddonFlag.Firestorm, maxPlayerCount),
+        _ => new SpawnIniDialect(-1, AddonFlag.None, maxPlayerCount),
     };
+
+    /// <summary>
+    /// The most players the game's spawner supports. Spawners that support more than eight read
+    /// numbered alliance keys (HouseAlly1, HouseAlly2, ...); older ones only the spelled-out keys.
+    /// </summary>
+    public int MaxPlayerCount { get; }
 
     /// <summary>Converts a 1-based MultiN house number into the house ID alliance keys use.</summary>
     public int GetAllianceHouseId(int multiId) => multiId + allianceHouseIdOffset;

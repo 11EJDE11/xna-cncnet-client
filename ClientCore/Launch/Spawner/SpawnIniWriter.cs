@@ -22,7 +22,7 @@ public static class SpawnIniWriter
     // Replays only record new games, so playback never needs to load a save or write a replay.
     private static readonly string[] blockedReplaySettingsKeys = ["LoadSaveGame", "SaveGameName", "ReplayFileOut"];
 
-    private static readonly string[] spelledHouseAllyKeySuffixes = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
+    private static readonly string[] spelledHouseAllyKeySuffixes = ["One", "Two", "Three", "Four", "Five", "Six", "Seven"];
 
     /// <summary>Builds spawn.ini for a new match.</summary>
     public static IniFile WriteMatch(MatchLaunchRequest request, SpawnIniDialect dialect)
@@ -311,7 +311,7 @@ public static class SpawnIniWriter
 
         if (request.Coop != null)
         {
-            WriteCoopHouses(spawnIni, request.Coop, totalPlayerCount, request.AIs.Count, UsesNumberedHouseAllyKeys(request), dialect);
+            WriteCoopHouses(spawnIni, request.Coop, totalPlayerCount, request.AIs.Count, UsesNumberedHouseAllyKeys(request, dialect), dialect);
 
             int coopHouseCount = request.Coop.AllyHouses.Count + request.Coop.EnemyHouses.Count;
             neutralHouseIndex += coopHouseCount;
@@ -455,7 +455,7 @@ public static class SpawnIniWriter
     {
         // Team IDs start from 1; 0 is no team. Teams are written in team order.
         var teamMultiIds = new SortedDictionary<int, List<int>>();
-        bool numberedAllyKeys = UsesNumberedHouseAllyKeys(request);
+        bool numberedAllyKeys = UsesNumberedHouseAllyKeys(request, dialect);
 
         void AddToTeam(int teamId, int multiId)
         {
@@ -506,12 +506,15 @@ public static class SpawnIniWriter
 
     /// <summary>
     /// Whether the alliance keys are numbered (HouseAlly1, HouseAlly2, ...) instead of spelled out
-    /// (HouseAllyOne ... HouseAllyEight). The spelled keys stop at eight, so games with more houses
-    /// need the numbered keys, which only spawners that support more than eight players read.
+    /// (HouseAllyOne, HouseAllyTwo, ...). The spelled keys don't go past eight houses, so games with
+    /// more houses use the numbered keys if the spawner supports more than eight players.
     /// Smaller games keep the spelled keys so that every spawner can read them.
     /// </summary>
-    private static bool UsesNumberedHouseAllyKeys(MatchLaunchRequest request)
+    private static bool UsesNumberedHouseAllyKeys(MatchLaunchRequest request, SpawnIniDialect dialect)
     {
+        if (dialect.MaxPlayerCount <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+            return false;
+
         int houseCount = request.Humans.Count + request.AIs.Count;
 
         if (request.Coop != null)

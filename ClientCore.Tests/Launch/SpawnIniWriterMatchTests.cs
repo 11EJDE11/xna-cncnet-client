@@ -14,6 +14,7 @@ public class SpawnIniWriterMatchTests
 {
     private static readonly SpawnIniDialect tiberianSun = SpawnIniDialect.ForClientType(ClientType.TS);
     private static readonly SpawnIniDialect redAlert = SpawnIniDialect.ForClientType(ClientType.RA);
+    private static readonly SpawnIniDialect thirtyPlayerYurisRevenge = SpawnIniDialect.ForClientType(ClientType.YR, 30);
 
     private static readonly int[] colorOrder = [0, 1, 2, 3, 4, 5, 6, 7];
 
@@ -222,7 +223,7 @@ public class SpawnIniWriterMatchTests
     [Fact]
     public void ThirtyPlayersFillOtherAndMultiSections()
     {
-        IniFile spawnIni = SpawnIniWriter.WriteMatch(ThirtyPlayers(), tiberianSun);
+        IniFile spawnIni = SpawnIniWriter.WriteMatch(ThirtyPlayers(), thirtyPlayerYurisRevenge);
 
         Assert.Equal(20, spawnIni.GetIntValue("Settings", "PlayerCount", 0));
         Assert.Equal(10, spawnIni.GetIntValue("Settings", "AIPlayers", 0));
@@ -266,7 +267,7 @@ public class SpawnIniWriterMatchTests
     public void ThirtyPlayersUseNumberedAllianceKeys()
     {
         MatchLaunchRequest request = ThirtyPlayers();
-        IniFile spawnIni = SpawnIniWriter.WriteMatch(request, tiberianSun);
+        IniFile spawnIni = SpawnIniWriter.WriteMatch(request, thirtyPlayerYurisRevenge);
 
         // Map every house to its team, by 0-based house ID.
         var teamOfHouse = new Dictionary<int, int>();
@@ -308,11 +309,20 @@ public class SpawnIniWriterMatchTests
             ColorOrder = colorOrder,
         };
 
-        IniFile spawnIni = SpawnIniWriter.WriteMatch(request, tiberianSun);
+        IniFile spawnIni = SpawnIniWriter.WriteMatch(request, thirtyPlayerYurisRevenge);
 
         Assert.Equal(1, spawnIni.GetIntValue("Multi1_Alliances", "HouseAllyOne", -1));
         Assert.Equal(7, spawnIni.GetIntValue("Multi1_Alliances", "HouseAllySeven", -1));
         Assert.Equal(6, spawnIni.GetIntValue("Multi8_Alliances", "HouseAllySeven", -1));
+        Assert.False(spawnIni.KeyExists("Multi1_Alliances", "HouseAlly1"));
+    }
+
+    [Fact]
+    public void SpawnersOfEightPlayersOnlyGetSpelledAllianceKeys()
+    {
+        IniFile spawnIni = SpawnIniWriter.WriteMatch(ThirtyPlayers(), tiberianSun);
+
+        Assert.True(spawnIni.KeyExists("Multi1_Alliances", "HouseAllyOne"));
         Assert.False(spawnIni.KeyExists("Multi1_Alliances", "HouseAlly1"));
     }
 

@@ -166,7 +166,7 @@ public static class SavedMatchStore
 
         try
         {
-            SpawnIniWriter.WriteMatch(request, SpawnIniDialect.ForClientType(ClientConfiguration.Instance.ClientGameType));
+            SpawnIniWriter.WriteMatch(request, SpawnIniDialect.ForClientType(ClientConfiguration.Instance.ClientGameType, ClientConfiguration.Instance.MaxPlayerCount));
         }
         catch (Exception ex)
         {
@@ -213,7 +213,7 @@ public static class SavedMatchStore
         if (request == null)
             return new SavedMatchInfo(new IniFile());
 
-        SpawnIniDialect dialect = SpawnIniDialect.ForClientType(ClientConfiguration.Instance.ClientGameType);
+        SpawnIniDialect dialect = SpawnIniDialect.ForClientType(ClientConfiguration.Instance.ClientGameType, ClientConfiguration.Instance.MaxPlayerCount);
 
         return new SavedMatchInfo(SpawnIniWriter.WriteMatch(request, dialect), request.Coop);
     }

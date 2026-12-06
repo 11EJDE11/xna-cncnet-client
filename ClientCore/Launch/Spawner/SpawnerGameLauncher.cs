@@ -49,7 +49,7 @@ public sealed class SpawnerGameLauncher : IGameLauncher
 
     private static void WriteSpawnFiles(LaunchRequest request)
     {
-        SpawnIniDialect dialect = SpawnIniDialect.ForClientType(ClientConfiguration.Instance.ClientGameType);
+        SpawnIniDialect dialect = SpawnIniDialect.ForClientType(ClientConfiguration.Instance.ClientGameType, ClientConfiguration.Instance.MaxPlayerCount);
 
         switch (request)
         {
