@@ -110,6 +110,14 @@ public class CtcpChunkingTests
     }
 
     [Fact]
+    public void MessageTooLongForChunksIsSentAsItIs()
+    {
+        string message = "PO " + new string('x', CtcpChunking.MAX_MESSAGE_BYTES * CtcpChunking.MAX_CHUNK_COUNT);
+
+        Assert.Equal(message, Assert.Single(CtcpChunking.Split(message, 5)));
+    }
+
+    [Fact]
     public void InvalidChunksAreIgnored()
     {
         var assembler = new CtcpChunkAssembler();

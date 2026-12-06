@@ -36,7 +36,8 @@ public static class CtcpChunking
 
     /// <summary>
     /// Splits a message into the CTCP messages to send. A message that fits within
-    /// <paramref name="maxBytes"/> is returned as it is.
+    /// <paramref name="maxBytes"/> is returned as it is, and so is one that would need more than
+    /// <see cref="MAX_CHUNK_COUNT"/> chunks.
     /// </summary>
     /// <param name="message">The CTCP message.</param>
     /// <param name="messageId">An ID that tells this message's chunks apart from the sender's other messages.</param>
@@ -78,8 +79,9 @@ public static class CtcpChunking
             start = end;
         }
 
+        // Too long to be put back together; send it as it is, as was done before chunking.
         if (fragments.Count > MAX_CHUNK_COUNT)
-            throw new ArgumentException("The message is too long to be sent in chunks.", nameof(message));
+            return [message];
 
         var chunks = new List<string>(fragments.Count);
 
