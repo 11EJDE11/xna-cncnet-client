@@ -24,7 +24,8 @@ namespace DTAClient.DXGUI.Multiplayer
     /// </summary>
     public class GameInformationPanel : XNAPanel
     {
-        private const int MAX_PLAYERS = 8;
+        /// <summary>The number of player names the panel has room for.</summary>
+        private const int PLAYER_NAME_LABEL_COUNT = 8;
 
         public GameInformationPanel(WindowManager windowManager, MapLoader mapLoader, GameLobbyBase gameLobby = null)
             : base(windowManager)
@@ -136,7 +137,7 @@ namespace DTAClient.DXGUI.Multiplayer
             lblPlayers = new XNALabel(WindowManager);
             lblPlayers.ClientRectangle = new Rectangle(leftColumnPositionX, topStartingPositionY + (rowHeight * 4), 0, 0);
 
-            lblPlayerNames = new XNALabel[MAX_PLAYERS];
+            lblPlayerNames = new XNALabel[PLAYER_NAME_LABEL_COUNT];
             for (int i = 0; i < lblPlayerNames.Length / 2; i++)
             {
                 XNALabel lblPlayerName1 = new XNALabel(WindowManager);
@@ -155,7 +156,7 @@ namespace DTAClient.DXGUI.Multiplayer
             }
 
             pnlIconLegend = new XNAPanel(WindowManager);
-            int legendY = lblPlayers.Y + rowHeight + (MAX_PLAYERS / 2 * playerNameRowHeight) + legendTopSpacing;
+            int legendY = lblPlayers.Y + rowHeight + (PLAYER_NAME_LABEL_COUNT / 2 * playerNameRowHeight) + legendTopSpacing;
             pnlIconLegend.ClientRectangle = new Rectangle(0, legendY, columnWidth, 0);
             pnlIconLegend.DrawBorders = false;
 
@@ -249,13 +250,23 @@ namespace DTAClient.DXGUI.Multiplayer
             lblPlayers.Visible = true;
             lblPlayers.Text = "Players".L10N("Client:Main:GameInfoPlayers") + " (" + game.Players.Length + " / " + game.MaxPlayers + "):";
 
-            for (int i = 0; i < game.Players.Length && i < MAX_PLAYERS; i++)
+            // Games of more than eight players list the first seven and a count of the rest
+            int shownPlayerCount = game.Players.Length > PLAYER_NAME_LABEL_COUNT ? PLAYER_NAME_LABEL_COUNT - 1 : game.Players.Length;
+
+            for (int i = 0; i < shownPlayerCount; i++)
             {
                 lblPlayerNames[i].Visible = true;
                 lblPlayerNames[i].Text = Renderer.GetSafeString(game.Players[i], lblPlayerNames[i].FontIndex);
             }
 
-            for (int i = game.Players.Length; i < MAX_PLAYERS; i++)
+            if (game.Players.Length > PLAYER_NAME_LABEL_COUNT)
+            {
+                XNALabel lblMorePlayers = lblPlayerNames[PLAYER_NAME_LABEL_COUNT - 1];
+                lblMorePlayers.Visible = true;
+                lblMorePlayers.Text = string.Format("+{0} more".L10N("Client:Main:GameInfoMorePlayers"), game.Players.Length - shownPlayerCount);
+            }
+
+            for (int i = game.Players.Length; i < PLAYER_NAME_LABEL_COUNT; i++)
             {
                 lblPlayerNames[i].Visible = false;
             }
@@ -385,7 +396,7 @@ namespace DTAClient.DXGUI.Multiplayer
                 return;
             }
 
-            int gameOptionsY = lblPlayers.Y + rowHeight + (MAX_PLAYERS / 2 * playerNameRowHeight) + legendTopSpacing;
+            int gameOptionsY = lblPlayers.Y + rowHeight + (PLAYER_NAME_LABEL_COUNT / 2 * playerNameRowHeight) + legendTopSpacing;
             pnlGameOptions.ClientRectangle = new Rectangle(0, gameOptionsY, columnWidth * 2, 0);
 
             var divider = CreateDivider(0);

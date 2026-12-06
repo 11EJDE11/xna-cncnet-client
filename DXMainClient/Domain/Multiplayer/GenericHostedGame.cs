@@ -24,7 +24,7 @@ namespace DTAClient.Domain.Multiplayer
         public string HostName { get; set; }
         public string[] Players { get; set; }
 
-        public int MaxPlayers { get; set; } = 8;
+        public int MaxPlayers { get; set; } = ClientConfiguration.Instance.MaxPlayerCount;
 
         public abstract PingValue Ping { get; }
 

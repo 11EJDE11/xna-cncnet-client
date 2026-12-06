@@ -33,7 +33,9 @@ namespace ClientCore
         private const bool DEFAULT_HIDE_LOCKED_GAMES = false;
         private const bool DEFAULT_HIDE_PASSWORDED_GAMES = false;
         private const bool DEFAULT_HIDE_INCOMPATIBLE_GAMES = false;
-        private const int DEFAULT_MAX_PLAYER_COUNT = 8;
+        private const string LEGACY_MAX_PLAYER_COUNT_KEY = "MaxPlayerCount";
+
+        private static int DEFAULT_MAX_PLAYER_COUNT => ClientConfiguration.Instance.MaxPlayerCount;
 
         public static UserINISettings Instance
         {
@@ -219,9 +221,25 @@ namespace ClientCore
             HideLockedGames = new BoolSetting(iniFile, GAME_FILTERS, "HideLockedGames", DEFAULT_HIDE_LOCKED_GAMES);
             HidePasswordedGames = new BoolSetting(iniFile, GAME_FILTERS, "HidePasswordedGames", DEFAULT_HIDE_PASSWORDED_GAMES);
             HideIncompatibleGames = new BoolSetting(iniFile, GAME_FILTERS, "HideIncompatibleGames", DEFAULT_HIDE_INCOMPATIBLE_GAMES);
-            MaxPlayerCount = new IntRangeSetting(iniFile, GAME_FILTERS, "MaxPlayerCount", DEFAULT_MAX_PLAYER_COUNT, 2, 8);
+            MaxPlayerCount = new IntRangeSetting(iniFile, GAME_FILTERS, "MaxGamePlayerCount", DEFAULT_MAX_PLAYER_COUNT, 2, DEFAULT_MAX_PLAYER_COUNT);
+            MigrateLegacyMaxPlayerCountFilter(iniFile);
 
             LoadFavoriteMaps(iniFile);
+        }
+
+        /// <summary>
+        /// Older clients stored the filter under a key whose highest value, 8, meant "show every game".
+        /// Keep a stricter limit the user picked there, but don't let 8 hide the larger games.
+        /// </summary>
+        private void MigrateLegacyMaxPlayerCountFilter(IniFile iniFile)
+        {
+            if (iniFile.KeyExists(GAME_FILTERS, "MaxGamePlayerCount"))
+                return;
+
+            int legacyValue = iniFile.GetIntValue(GAME_FILTERS, LEGACY_MAX_PLAYER_COUNT_KEY, -1);
+
+            if (legacyValue >= 2 && legacyValue < ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+                MaxPlayerCount.Value = legacyValue;
         }
 
         public IniFile SettingsIni { get; private set; }
