@@ -2745,6 +2745,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             MapPreviewBox.UpdateStartingLocationTexts();
             UpdateMapPreviewBoxEnabledStatus();
 
+            foreach (GameLobbyCheckBox checkBox in CheckBoxes)
+                checkBox.ApplyPlayerCount(Players.Count);
+
             CheckDisallowedSides();
 
             PlayerUpdatingInProgress = false;

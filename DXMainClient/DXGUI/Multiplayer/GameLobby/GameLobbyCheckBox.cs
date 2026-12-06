@@ -40,6 +40,21 @@ public class GameLobbyCheckBox : GameSessionCheckBox
     /// </summary>
     public List<int> DisallowedSideIndices = new();
 
+    /// <summary>
+    /// With more human players than this in the lobby, the check box is checked and can't be
+    /// changed, because the game turns the option on itself (low lag mode above 8 players).
+    /// 0, the default, means never.
+    /// </summary>
+    public int ForcedAbovePlayers { get; private set; }
+
+    /// <summary>
+    /// Whether the player count is holding the check box checked.
+    /// </summary>
+    public bool IsForcedByPlayerCount { get; private set; }
+
+    private bool checkedBeforeForce;
+    private bool allowChangesBeforeForce;
+
     public override void Initialize()
     {
         // Find the game lobby that this control belongs to and register ourselves as a game option.
@@ -76,6 +91,9 @@ public class GameLobbyCheckBox : GameSessionCheckBox
                 HostChecked = checkedValue;
                 UserChecked = checkedValue;
                 break;  // let base method handle it too as we're not replacing it fully
+            case "ForcedAbovePlayers":
+                ForcedAbovePlayers = Conversions.IntFromString(value, 0);
+                return;
             case "DisallowedSideIndex":
             case "DisallowedSideIndices":
                 List<int> sides = value.SplitWithCleanup()
@@ -87,6 +105,41 @@ public class GameLobbyCheckBox : GameSessionCheckBox
         }
 
         base.ParseControlINIAttribute(iniFile, key, value);
+    }
+
+    /// <summary>
+    /// Checks and locks the check box while the lobby has more human players than
+    /// <see cref="ForcedAbovePlayers"/>, and gives back its earlier state when it no longer does.
+    /// </summary>
+    /// <param name="playerCount">The number of human players in the lobby.</param>
+    public void ApplyPlayerCount(int playerCount)
+    {
+        if (ForcedAbovePlayers <= 0)
+            return;
+
+        if (playerCount > ForcedAbovePlayers)
+        {
+            if (!IsForcedByPlayerCount)
+            {
+                IsForcedByPlayerCount = true;
+                checkedBeforeForce = Checked;
+                allowChangesBeforeForce = AllowChanges;
+            }
+
+            Checked = true;
+            AllowChanges = false;
+            return;
+        }
+
+        if (!IsForcedByPlayerCount)
+            return;
+
+        IsForcedByPlayerCount = false;
+        AllowChanges = allowChangesBeforeForce;
+
+        // Only the player who could change it gets their value back; the others follow the host.
+        if (allowChangesBeforeForce)
+            Checked = checkedBeforeForce;
     }
 
     /// <summary>
