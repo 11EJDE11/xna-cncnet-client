@@ -453,26 +453,31 @@ public static class SpawnIniWriter
     private static void WriteAlliances(IniFile spawnIni, MatchLaunchRequest request, List<int> humanMultiOrder,
         SpawnIniDialect dialect)
     {
-        var teamMultiIds = Enumerable.Range(0, ProgramConstants.TEAMS.Count).Select(_ => new List<int>()).ToArray();
+        // Team IDs start from 1; 0 is no team. Teams are written in team order.
+        var teamMultiIds = new SortedDictionary<int, List<int>>();
         bool numberedAllyKeys = UsesNumberedHouseAllyKeys(request);
 
-        for (int pId = 0; pId < request.Humans.Count; pId++)
+        void AddToTeam(int teamId, int multiId)
         {
-            int teamId = request.Humans[pId].TeamId;
+            if (teamId < 1)
+                return;
 
-            if (teamId >= 1 && teamId <= teamMultiIds.Length)
-                teamMultiIds[teamId - 1].Add(humanMultiOrder.FindIndex(c => c == pId) + 1);
+            if (!teamMultiIds.TryGetValue(teamId, out List<int>? team))
+            {
+                team = new List<int>();
+                teamMultiIds.Add(teamId, team);
+            }
+
+            team.Add(multiId);
         }
+
+        for (int pId = 0; pId < request.Humans.Count; pId++)
+            AddToTeam(request.Humans[pId].TeamId, humanMultiOrder.FindIndex(c => c == pId) + 1);
 
         for (int aiId = 0; aiId < request.AIs.Count; aiId++)
-        {
-            int teamId = request.AIs[aiId].TeamId;
+            AddToTeam(request.AIs[aiId].TeamId, GetAIMultiId(request, aiId));
 
-            if (teamId >= 1 && teamId <= teamMultiIds.Length)
-                teamMultiIds[teamId - 1].Add(GetAIMultiId(request, aiId));
-        }
-
-        foreach (List<int> team in teamMultiIds)
+        foreach (List<int> team in teamMultiIds.Values)
             WriteTeamAlliances(spawnIni, team, numberedAllyKeys, dialect);
     }
 
