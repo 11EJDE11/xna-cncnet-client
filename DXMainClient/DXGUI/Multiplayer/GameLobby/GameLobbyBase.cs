@@ -176,6 +176,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         protected XNAClientDropDown[] ddPlayerNames;
         protected XNAClientDropDown[] ddPlayerSides;
         protected XNAClientColorDropDown[] ddPlayerColors;
+
+        /// <summary>All items of each color drop-down; the drop-downs show the offered part of them.</summary>
+        private List<XNADropDownItem>[] playerColorItems;
         protected XNAClientDropDown[] ddPlayerStarts;
         protected XNAClientDropDown[] ddPlayerTeams;
 
@@ -240,6 +243,40 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// The number of player slots in this lobby: its player limit, but at least eight, because AI
         /// players could always fill a game up to eight players whatever the limit.
         /// </summary>
+        /// <summary>
+        /// The number of colors the lobby offers, not counting Random. When the client allows more
+        /// than eight players, the first eight colors are offered and one more for each player beyond
+        /// eight, so that larger games have colors to spare while normal games look as they always
+        /// did. Otherwise every color is offered, as before. Every client works this out from the same
+        /// player list, so they agree on it.
+        /// </summary>
+        protected int OfferedColorCount => MAX_PLAYER_COUNT <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT
+            ? MPColors.Count
+            : Math.Min(MPColors.Count, Math.Max(ProgramConstants.LEGACY_MAX_PLAYER_COUNT, Players.Count + AIPlayers.Count));
+
+        /// <summary>
+        /// Whether a player can pick the color with the given ID (0 is Random). A color the player
+        /// already has stays valid when fewer colors are offered after someone leaves.
+        /// </summary>
+        protected bool IsColorSelectable(int colorId, int currentColorId)
+            => colorId == currentColorId || (colorId >= 0 && colorId <= OfferedColorCount);
+
+        /// <summary>
+        /// Shows the first given number of colors (and Random) in a player's color drop-down.
+        /// </summary>
+        private void ShowColorItems(int playerIndex, int colorCount)
+        {
+            List<XNADropDownItem> allItems = playerColorItems[playerIndex];
+            List<XNADropDownItem> shownItems = ddPlayerColors[playerIndex].Items;
+            int itemCount = Math.Min(allItems.Count, colorCount + 1);
+
+            if (shownItems.Count == itemCount)
+                return;
+
+            shownItems.Clear();
+            shownItems.AddRange(allItems.GetRange(0, itemCount));
+        }
+
         protected int PlayerSlotCount => Math.Min(MAX_PLAYER_COUNT, Math.Max(ProgramConstants.LEGACY_MAX_PLAYER_COUNT, MaxPlayerCount));
 
         protected List<int[]> RandomSelectors = new List<int[]>();
@@ -1176,6 +1213,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             ddPlayerNames = new XNAClientDropDown[MAX_PLAYER_COUNT];
             ddPlayerSides = new XNAClientDropDown[MAX_PLAYER_COUNT];
             ddPlayerColors = new XNAClientColorDropDown[MAX_PLAYER_COUNT];
+            playerColorItems = new List<XNADropDownItem>[MAX_PLAYER_COUNT];
             ddPlayerStarts = new XNAClientDropDown[MAX_PLAYER_COUNT];
             ddPlayerTeams = new XNAClientDropDown[MAX_PLAYER_COUNT];
 
@@ -1192,16 +1230,22 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             visiblePlayerOptionRowCount = Math.Max(1, ConfigIni.GetIntValue(Name, "PlayerOptionVisibleRows", DEFAULT_VISIBLE_PLAYER_OPTION_ROWS));
             int rowPitch = DROP_DOWN_HEIGHT + playerOptionVecticalMargin;
 
-            // The rows scroll when there are more of them than fit; the captions above them stay.
-            PlayerOptionsScrollPanel = new LobbyScrollPanel(WindowManager);
-            PlayerOptionsScrollPanel.Name = nameof(PlayerOptionsScrollPanel);
-            PlayerOptionsScrollPanel.ClientRectangle = new Rectangle(0, locationY,
-                PlayerOptionsPanel.Width, rowPitch * visiblePlayerOptionRowCount);
-            PlayerOptionsScrollPanel.ScrollStep = rowPitch;
-            PlayerOptionsPanel.AddChild(PlayerOptionsScrollPanel);
-            ReadINIForControl(PlayerOptionsScrollPanel);
+            // With more rows than fit, the rows go into a scrolling panel; the captions above them stay.
+            // Otherwise the drop-downs are placed directly on the player options panel, as they always were.
+            bool scrollRows = MAX_PLAYER_COUNT > visiblePlayerOptionRowCount;
 
-            PlayerOptionRows = new XNAPanel[MAX_PLAYER_COUNT];
+            if (scrollRows)
+            {
+                PlayerOptionsScrollPanel = new LobbyScrollPanel(WindowManager);
+                PlayerOptionsScrollPanel.Name = nameof(PlayerOptionsScrollPanel);
+                PlayerOptionsScrollPanel.ClientRectangle = new Rectangle(0, locationY,
+                    PlayerOptionsPanel.Width, rowPitch * visiblePlayerOptionRowCount);
+                PlayerOptionsScrollPanel.ScrollStep = rowPitch;
+                PlayerOptionsPanel.AddChild(PlayerOptionsScrollPanel);
+                ReadINIForControl(PlayerOptionsScrollPanel);
+
+                PlayerOptionRows = new XNAPanel[MAX_PLAYER_COUNT];
+            }
 
             // InitPlayerOptionDropdowns(136, 91, 79, 49, 46, new Point(25, 24));
 
@@ -1217,16 +1261,24 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             for (int i = MAX_PLAYER_COUNT - 1; i > -1; i--)
             {
-                var playerOptionRow = new XNAPanel(WindowManager);
-                playerOptionRow.Name = "pnlPlayerOptionRow" + i;
-                playerOptionRow.DrawBorders = false;
-                playerOptionRow.ClientRectangle = new Rectangle(0, rowPitch * i, PlayerOptionsPanel.Width, DROP_DOWN_HEIGHT);
-                PlayerOptionsScrollPanel.Content.AddChild(playerOptionRow);
-                PlayerOptionRows[i] = playerOptionRow;
+                XNAControl rowParent = PlayerOptionsPanel;
+                int rowY = locationY + (rowPitch * i);
+
+                if (scrollRows)
+                {
+                    var playerOptionRow = new XNAPanel(WindowManager);
+                    playerOptionRow.Name = "pnlPlayerOptionRow" + i;
+                    playerOptionRow.DrawBorders = false;
+                    playerOptionRow.ClientRectangle = new Rectangle(0, rowPitch * i, PlayerOptionsPanel.Width, DROP_DOWN_HEIGHT);
+                    PlayerOptionsScrollPanel.Content.AddChild(playerOptionRow);
+                    PlayerOptionRows[i] = playerOptionRow;
+                    rowParent = playerOptionRow;
+                    rowY = 0;
+                }
 
                 var ddPlayerName = new XNAClientDropDown(WindowManager);
                 ddPlayerName.Name = "ddPlayerName" + i;
-                ddPlayerName.ClientRectangle = new Rectangle(locationX, 0, playerNameWidth, DROP_DOWN_HEIGHT);
+                ddPlayerName.ClientRectangle = new Rectangle(locationX, rowY, playerNameWidth, DROP_DOWN_HEIGHT);
                 ddPlayerName.AddItem(String.Empty);
                 ProgramConstants.AI_PLAYER_NAMES.ForEach(ddPlayerName.AddItem);
                 ddPlayerName.AllowDropDown = true;
@@ -1294,11 +1346,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 ddPlayerStarts[i] = ddPlayerStart;
                 ddPlayerTeams[i] = ddPlayerTeam;
 
-                playerOptionRow.AddChild(ddPlayerName);
-                playerOptionRow.AddChild(ddPlayerSide);
-                playerOptionRow.AddChild(ddPlayerColor);
-                playerOptionRow.AddChild(ddPlayerStart);
-                playerOptionRow.AddChild(ddPlayerTeam);
+                rowParent.AddChild(ddPlayerName);
+                rowParent.AddChild(ddPlayerSide);
+                rowParent.AddChild(ddPlayerColor);
+                rowParent.AddChild(ddPlayerStart);
+                rowParent.AddChild(ddPlayerTeam);
 
                 ReadINIForPlayerOptionControl(ddPlayerName, "ddPlayerName", i);
                 ReadINIForPlayerOptionControl(ddPlayerSide, "ddPlayerSide", i);
@@ -1306,8 +1358,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 ReadINIForPlayerOptionControl(ddPlayerStart, "ddPlayerStart", i);
                 ReadINIForPlayerOptionControl(ddPlayerTeam, "ddPlayerTeam", i);
 
+                playerColorItems[i] = new List<XNADropDownItem>(ddPlayerColor.Items);
+
                 // Wide enough for the row's controls but not for a horizontal scroll bar.
-                playerOptionRow.Width = playerOptionRow.Children.Max(c => c.Right);
+                if (scrollRows)
+                    rowParent.Width = rowParent.Children.Max(c => c.Right);
             }
 
             var lblName = GeneratePlayerOptionCaption("lblName", "PLAYER".L10N("Client:Main:PlayerOptionPlayer"), ddPlayerNames[0].X, playerOptionCaptionLocationY);
@@ -1751,7 +1806,8 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             List<int> freeColors = new List<int>();
 
-            for (int cId = 0; cId < MPColors.Count; cId++)
+            // Random only picks from the offered colors
+            for (int cId = 0; cId < OfferedColorCount; cId++)
                 freeColors.Add(cId);
 
             if (GameModeMap.CoopInfo != null)
@@ -2012,7 +2068,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// <returns>The number of human player teams in the game.</returns>
         private int GetPvPTeamCount()
         {
-            int[] teamPlayerCounts = new int[ProgramConstants.TEAMS.Count];
+            int[] teamPlayerCounts = new int[ProgramConstants.MAX_TEAM_COUNT];
             int playerTeamCount = 0;
 
             foreach (PlayerInfo pInfo in Players)
@@ -2582,6 +2638,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             PlayerUpdatingInProgress = true;
 
             bool allowOptionsChange = AllowPlayerOptionsChange();
+            int offeredColorCount = OfferedColorCount;
             var playerExtraOptions = GetPlayerExtraOptions();
 
             if (Players.Count > MAX_PLAYER_COUNT)
@@ -2607,6 +2664,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 ddPlayerSides[pId].SelectedIndex = pInfo.SideId;
                 ddPlayerSides[pId].AllowDropDown = !playerExtraOptions.IsForceRandomSides && allowPlayerOptionsChange;
 
+                ShowColorItems(pId, Math.Max(offeredColorCount, pInfo.ColorId));
                 ddPlayerColors[pId].SelectedIndex = pInfo.ColorId;
                 ddPlayerColors[pId].AllowDropDown = !playerExtraOptions.IsForceRandomColors && allowPlayerOptionsChange;
 
@@ -2640,6 +2698,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 ddPlayerSides[index].SelectedIndex = aiInfo.SideId;
                 ddPlayerSides[index].AllowDropDown = !playerExtraOptions.IsForceRandomSides && allowOptionsChange;
 
+                ShowColorItems(index, Math.Max(offeredColorCount, aiInfo.ColorId));
                 ddPlayerColors[index].SelectedIndex = aiInfo.ColorId;
                 ddPlayerColors[index].AllowDropDown = !playerExtraOptions.IsForceRandomColors && allowOptionsChange;
 
@@ -2669,6 +2728,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 ddPlayerSides[ddIndex].AllowDropDown = false;
 
                 ddPlayerColors[ddIndex].SelectedIndex = -1;
+                ShowColorItems(ddIndex, offeredColorCount);
                 ddPlayerColors[ddIndex].AllowDropDown = false;
 
                 ddPlayerStarts[ddIndex].SelectedIndex = -1;
@@ -2802,6 +2862,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             }
 
             // Enable all colors by default
+            for (int i = 0; i < ddPlayerColors.Length; i++)
+                ShowColorItems(i, MPColors.Count);
+
             foreach (var ddColor in ddPlayerColors)
             {
                 for (int i = 0; i < ddColor.Items.Count; i++)
@@ -2984,7 +3047,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 return Rank.None;
 
             // These variables are used by both the skirmish and multiplayer code paths
-            int[] teamMemberCounts = new int[ProgramConstants.TEAMS.Count + 1];
+            int[] teamMemberCounts = new int[ProgramConstants.MAX_TEAM_COUNT + 1];
             int lowestEnemyAILevel = 2;
             int highestAllyAILevel = 0;
 

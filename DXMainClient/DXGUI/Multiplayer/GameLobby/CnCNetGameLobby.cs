@@ -1505,6 +1505,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (color < 0 || color > MPColors.Count)
                 return;
 
+            // Colors past the offered ones can't be picked, but a player keeps the color they have
+            if (!IsColorSelectable(color, pInfo.ColorId))
+                return;
+
             // Disallowed sides from client, maps, or game modes do not take random selectors into account
             // So, we need to insert "false" for each random at the beginning of this list AFTER getting them
             // from client, maps, or game modes.

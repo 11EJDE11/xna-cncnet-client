@@ -986,6 +986,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (color < 0 || color > MPColors.Count)
                 return;
 
+            // Colors past the offered ones can't be picked, but a player keeps the color they have
+            if (!IsColorSelectable(color, pInfo.ColorId))
+                return;
+
             var disallowedSides = GetDisallowedSides();
 
             if (side > 0 && side <= SideCount && disallowedSides[side - 1])
