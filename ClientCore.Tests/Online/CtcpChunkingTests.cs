@@ -29,6 +29,21 @@ public class CtcpChunkingTests
     }
 
     [Fact]
+    public void EightPlayerMessagesAreNotSplit()
+    {
+        // The longest start message of an eight-player game: 10-digit IDs, 16-character names
+        // and 21-character tunnel addresses.
+        var sb = new StringBuilder("STARTV3 -2147483648");
+
+        for (int i = 0; i < 8; i++)
+            sb.Append(';').Append(4294967295u - (uint)i).Append(";ABCDEFGHIJKLMNO").Append(i).Append(";255.255.255.255:65535");
+
+        string message = sb.ToString();
+
+        Assert.Equal(message, Assert.Single(CtcpChunking.Split(message, 1)));
+    }
+
+    [Fact]
     public void ThirtyPlayerStartMessageIsChunkedAndReassembled()
     {
         string message = StartV3Message(30);

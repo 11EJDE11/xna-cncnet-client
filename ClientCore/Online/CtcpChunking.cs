@@ -14,19 +14,26 @@ namespace ClientCore.Online;
 /// </summary>
 /// <remarks>
 /// A chunk is sent as <c>CHUNK id,index,count fragment</c>. Clients that don't know the command
-/// ignore it, and messages that fit in one line are sent as they always were.
+/// ignore it, so messages up to <see cref="MAX_UNSPLIT_MESSAGE_BYTES"/> are sent as they always were.
 /// </remarks>
 public static class CtcpChunking
 {
     public const string COMMAND = "CHUNK";
 
     /// <summary>
-    /// The longest CTCP message, in UTF-8 bytes, that is sent as one line. An IRC line holds 512
-    /// bytes including the line break, and the server adds the sender's nick!user@host prefix and
-    /// the channel name when it relays the message. This leaves room for a 16-character nick, a
-    /// 63-character host and a 50-character channel name.
+    /// The longest chunk, in UTF-8 bytes. An IRC line holds 512 bytes including the line break,
+    /// and the server adds the sender's nick!user@host prefix and the channel name when it relays
+    /// the message. This leaves room for a 16-character nick, a 63-character host and a
+    /// 50-character channel name.
     /// </summary>
     public const int MAX_MESSAGE_BYTES = 350;
+
+    /// <summary>
+    /// The longest CTCP message, in UTF-8 bytes, that is never split. Every message of a game of
+    /// eight players or fewer stays below it (the longest, STARTV3, is about 420 bytes with 16-character
+    /// names), so clients that don't know chunks can still play such games with clients that do.
+    /// </summary>
+    public const int MAX_UNSPLIT_MESSAGE_BYTES = 450;
 
     /// <summary>The most chunks a message may be split into, which bounds what a receiver buffers.</summary>
     public const int MAX_CHUNK_COUNT = 64;
@@ -35,16 +42,18 @@ public static class CtcpChunking
     public const int MESSAGE_ID_LIMIT = 10000;
 
     /// <summary>
-    /// Splits a message into the CTCP messages to send. A message that fits within
-    /// <paramref name="maxBytes"/> is returned as it is, and so is one that would need more than
-    /// <see cref="MAX_CHUNK_COUNT"/> chunks.
+    /// Splits a message into the CTCP messages to send. A message of up to
+    /// <paramref name="maxUnsplitBytes"/> is returned as it is, and so is one that would need more
+    /// than <see cref="MAX_CHUNK_COUNT"/> chunks.
     /// </summary>
     /// <param name="message">The CTCP message.</param>
     /// <param name="messageId">An ID that tells this message's chunks apart from the sender's other messages.</param>
-    /// <param name="maxBytes">The longest message, in UTF-8 bytes, to send in one line.</param>
-    public static IReadOnlyList<string> Split(string message, int messageId, int maxBytes = MAX_MESSAGE_BYTES)
+    /// <param name="maxBytes">The longest chunk, in UTF-8 bytes.</param>
+    /// <param name="maxUnsplitBytes">The longest message, in UTF-8 bytes, that is sent unsplit.</param>
+    public static IReadOnlyList<string> Split(string message, int messageId, int maxBytes = MAX_MESSAGE_BYTES,
+        int maxUnsplitBytes = MAX_UNSPLIT_MESSAGE_BYTES)
     {
-        if (Encoding.UTF8.GetByteCount(message) <= maxBytes)
+        if (Encoding.UTF8.GetByteCount(message) <= Math.Max(maxBytes, maxUnsplitBytes))
             return [message];
 
         // The header is at its longest with two-digit chunk numbers.
