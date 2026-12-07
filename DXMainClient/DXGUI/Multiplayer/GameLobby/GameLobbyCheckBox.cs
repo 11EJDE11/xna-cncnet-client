@@ -111,11 +111,14 @@ public class GameLobbyCheckBox : GameSessionCheckBox
     /// Checks and locks the check box while the lobby has more human players than
     /// <see cref="ForcedAbovePlayers"/>, and gives back its earlier state when it no longer does.
     /// </summary>
-    /// <param name="playerCount">The number of human players in the lobby.</param>
-    public void ApplyPlayerCount(int playerCount)
+    /// <param name="playerCount">The number of human players in the lobby, spectators included.</param>
+    /// <returns>Whether the check box's value changed.</returns>
+    public bool ApplyPlayerCount(int playerCount)
     {
         if (ForcedAbovePlayers <= 0)
-            return;
+            return false;
+
+        bool wasChecked = Checked;
 
         if (playerCount > ForcedAbovePlayers)
         {
@@ -128,19 +131,28 @@ public class GameLobbyCheckBox : GameSessionCheckBox
 
             Checked = true;
             AllowChanges = false;
-            return;
+        }
+        else if (IsForcedByPlayerCount)
+        {
+            IsForcedByPlayerCount = false;
+            AllowChanges = allowChangesBeforeForce;
+
+            // Only the player who could change it gets their value back; the others follow the host.
+            if (allowChangesBeforeForce)
+                Checked = checkedBeforeForce;
         }
 
-        if (!IsForcedByPlayerCount)
-            return;
+        if (Checked == wasChecked)
+            return false;
 
-        IsForcedByPlayerCount = false;
-        AllowChanges = allowChangesBeforeForce;
-
-        // Only the player who could change it gets their value back; the others follow the host.
-        if (allowChangesBeforeForce)
-            Checked = checkedBeforeForce;
+        HostChecked = Checked;
+        return true;
     }
+
+    /// <summary>
+    /// Forgets any state held by <see cref="ApplyPlayerCount"/>, for a lobby that is being set up anew.
+    /// </summary>
+    public void ResetPlayerCountForce() => IsForcedByPlayerCount = false;
 
     /// <summary>
     /// Applies the check-box's disallowed side index to a bool

@@ -1002,6 +1002,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
                 foreach (GameLobbyCheckBox checkBox in CheckBoxes)
                 {
+                    checkBox.ResetPlayerCountForce();
                     checkBox.AllowChanges = true;
                     checkBox.Checked = checkBox.UserChecked;
                 }
@@ -1023,7 +1024,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                     dd.InputEnabled = false;
 
                 foreach (GameLobbyCheckBox checkBox in CheckBoxes)
+                {
+                    checkBox.ResetPlayerCountForce();
                     checkBox.AllowChanges = false;
+                }
             }
 
             LoadDefaultGameModeMap();

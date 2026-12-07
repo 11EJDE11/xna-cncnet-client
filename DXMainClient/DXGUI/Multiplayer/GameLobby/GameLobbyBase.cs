@@ -2745,12 +2745,23 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             MapPreviewBox.UpdateStartingLocationTexts();
             UpdateMapPreviewBoxEnabledStatus();
 
+            // Applied without the option-change handling, which would run this method again;
+            // the host sends the options once the players are done.
+            bool forcedOptionChanged = false;
+            bool broadcastWasDisabled = disableGameOptionUpdateBroadcast;
+            disableGameOptionUpdateBroadcast = true;
+
             foreach (GameLobbyCheckBox checkBox in CheckBoxes)
-                checkBox.ApplyPlayerCount(Players.Count);
+                forcedOptionChanged |= checkBox.ApplyPlayerCount(Players.Count);
+
+            disableGameOptionUpdateBroadcast = broadcastWasDisabled;
 
             CheckDisallowedSides();
 
             PlayerUpdatingInProgress = false;
+
+            if (forcedOptionChanged && AllowPlayerOptionsChange())
+                OnGameOptionChanged();
         }
 
         /// <summary>
