@@ -201,11 +201,21 @@ namespace DTAClient
             if (!listFile.Exists)
                 return;
 
-            string[] remainingFiles = File.ReadAllLines(listFile.FullName)
-                .Select(line => line.Trim())
-                .Where(relativePath => relativePath.EndsWith(movedAsideFileExtension, StringComparison.OrdinalIgnoreCase))
-                .Where(relativePath => !TryDeleteMovedAsideUpdaterFile(relativePath))
-                .ToArray();
+            string[] remainingFiles;
+
+            try
+            {
+                remainingFiles = File.ReadAllLines(listFile.FullName)
+                    .Select(line => line.Trim())
+                    .Where(relativePath => relativePath.EndsWith(movedAsideFileExtension, StringComparison.OrdinalIgnoreCase))
+                    .Where(relativePath => !TryDeleteMovedAsideUpdaterFile(relativePath))
+                    .ToArray();
+            }
+            catch (Exception ex)
+            {
+                Logger.Log("Failed to read " + listFile.Name + ". Message: " + ex.Message);
+                return;
+            }
 
             try
             {
