@@ -40,6 +40,11 @@ namespace DTAClient.DXGUI.Generic
         /// </summary>
         private const double MIN_RECEIVING_TIME = 0.05;
 
+        /// <summary>
+        /// Estimates of 100 days or more are shown as unknown.
+        /// </summary>
+        private const double MAX_TIME_LEFT_SECONDS = 100 * 24 * 60 * 60;
+
         public UpdateWindow(WindowManager windowManager) : base(windowManager)
         {
 
@@ -352,10 +357,16 @@ namespace DTAClient.DXGUI.Generic
                     perFileSeconds = Math.Max(0.0, downloadSeconds - (receivedKb / transferKbPerSecond)) / filesStarted;
                 }
 
-                var timeLeft = TimeSpan.FromSeconds(transferSeconds + (filesLeft * perFileSeconds));
-                timeLeftText = timeLeft.TotalHours >= 1.0
-                    ? string.Format(@"{0}:{1:mm\:ss}",(int)timeLeft.TotalHours, timeLeft)
-                    : timeLeft.ToString(@"m\:ss");
+                double timeLeftSeconds = transferSeconds + (filesLeft * perFileSeconds);
+
+                // A rate that has slowed to a trickle can give an estimate beyond what TimeSpan holds
+                if (timeLeftSeconds < MAX_TIME_LEFT_SECONDS)
+                {
+                    var timeLeft = TimeSpan.FromSeconds(timeLeftSeconds);
+                    timeLeftText = timeLeft.TotalHours >= 1.0
+                        ? string.Format(@"{0}:{1:mm\:ss}", (int)timeLeft.TotalHours, timeLeft)
+                        : timeLeft.ToString(@"m\:ss");
+                }
             }
 
             lblDownloadSpeed.Text = string.Format("Speed: {0}, time left: {1}".L10N("Client:Main:UpdateDownloadSpeed"), speedText, timeLeftText);
