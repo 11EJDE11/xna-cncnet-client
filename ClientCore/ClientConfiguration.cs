@@ -747,7 +747,14 @@ namespace ClientCore
         /// How often (seconds) a pair in the lobby sends a short burst at game packet rate to
         /// measure loss under load. 0 disables it.
         /// </summary>
-        public int V3LoadProbeIntervalSeconds => Math.Max(10, networkDefinitionsIni.GetIntValue(V3_TUNNEL_NEGOTIATION, "LoadProbeIntervalSeconds", 120));
+        public int V3LoadProbeIntervalSeconds
+        {
+            get
+            {
+                int seconds = networkDefinitionsIni.GetIntValue(V3_TUNNEL_NEGOTIATION, "LoadProbeIntervalSeconds", 120);
+                return seconds <= 0 ? 0 : Math.Max(10, seconds);
+            }
+        }
 
         /// <summary>
         /// How long (seconds) a pair whose peer has gone silent everywhere keeps retrying before
