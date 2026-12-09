@@ -194,6 +194,10 @@ public sealed class V3PairLink
     private const int MAX_PEER_SWITCHES = 10;
     private const long PEER_SWITCH_WINDOW_MS = 60_000;
 
+    // A trial lasts at least a second, so the decider never announces new ones faster than this.
+    // Following each one registers with its tunnel, so faster announcements are deferred.
+    private const long PEER_TRIAL_MIN_INTERVAL_MS = 1000;
+
     /// <summary>Lobby load probe: duration (ms), interval between filler packets (ms) and filler size (bytes).</summary>
     private const int LOAD_PROBE_DURATION_MS = 3000;
     private const int LOAD_PROBE_INTERVAL_MS = 33;
@@ -273,6 +277,7 @@ public sealed class V3PairLink
     private string? _lastPeerCandidates;
     private readonly HashSet<IPAddress> _peerCandidateAddresses = [];
     private long _lastPeerRestartMs = long.MinValue;
+    private long _lastPeerTrialMs = long.MinValue;
     private readonly Queue<long> _peerSwitchesMs = new();
     private bool _loggedPeerSwitchLimit;
 
@@ -1964,8 +1969,15 @@ public sealed class V3PairLink
                     _trial = null;
                 }
             }
-            else if (KeyOf(_trial) != trialKey && trialKey != KeyOf(_primary))
+            else if (KeyOf(_trial) != trialKey && trialKey != KeyOf(_primary) &&
+                     now - _lastPeerTrialMs >= PEER_TRIAL_MIN_INTERVAL_MS)
             {
+                // The decider can go straight from one trial to the next without announcing an
+                // end to the first, so retire the one it left behind.
+                if (_trial != null && _trial != _primary && !_trial.IsDirect && !_failoverCandidates.Contains(_trial.Tunnel))
+                    DeactivatePath(_trial.Tunnel, now);
+
+                _lastPeerTrialMs = now;
                 _trial = ResolveAnnounced(trialKey, now);
             }
         }
