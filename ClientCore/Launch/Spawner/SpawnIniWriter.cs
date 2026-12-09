@@ -507,8 +507,8 @@ public static class SpawnIniWriter
     /// <summary>
     /// Whether the alliance keys are numbered (HouseAlly1, HouseAlly2, ...) instead of spelled out
     /// (HouseAllyOne, HouseAllyTwo, ...). The spelled keys don't go past eight houses, so games with
-    /// more houses use the numbered keys if the spawner supports more than eight players.
-    /// Smaller games keep the spelled keys so that every spawner can read them.
+    /// more houses use the numbered keys when the client allows more than eight players.
+    /// Smaller games keep the spelled keys.
     /// </summary>
     private static bool UsesNumberedHouseAllyKeys(MatchLaunchRequest request, SpawnIniDialect dialect)
     {

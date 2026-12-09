@@ -122,8 +122,7 @@ namespace ClientCore
         public static List<string> TEAMS => ClientConfiguration.Instance.MaxPlayerCount > LEGACY_MAX_PLAYER_COUNT ? allTeams : legacyTeams;
 
         /// <summary>
-        /// The most players (humans, AI and spectators) a game can have. With the Neutral and
-        /// Special houses this fills the 32 house IDs a 32-bit house mask can hold.
+        /// The most players (humans, AI and spectators) a game can have.
         /// </summary>
         public const int MAX_PLAYER_COUNT_LIMIT = 30;
 

@@ -33,7 +33,7 @@ public sealed class SpawnIniDialect
     /// Gets the dialect of a game.
     /// </summary>
     /// <param name="clientType">The game.</param>
-    /// <param name="maxPlayerCount">The most players the game's spawner supports.</param>
+    /// <param name="maxPlayerCount">The most players the client allows in a game.</param>
     public static SpawnIniDialect ForClientType(ClientType clientType, int maxPlayerCount = ProgramConstants.LEGACY_MAX_PLAYER_COUNT) => clientType switch
     {
         // Red Alert's multiplayer house IDs are shifted by +12 compared with the other games.
@@ -44,8 +44,8 @@ public sealed class SpawnIniDialect
     };
 
     /// <summary>
-    /// The most players the game's spawner supports. Spawners that support more than eight read
-    /// numbered alliance keys (HouseAlly1, HouseAlly2, ...); older ones only the spelled-out keys.
+    /// The most players the client allows in a game. When it's more than eight, games of more than
+    /// eight houses use numbered alliance keys (HouseAlly1, HouseAlly2, ...).
     /// </summary>
     public int MaxPlayerCount { get; }
 

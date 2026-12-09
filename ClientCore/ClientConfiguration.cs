@@ -280,8 +280,7 @@ namespace ClientCore
         public int MaxNameLength => clientDefinitionsIni.GetIntValue(SETTINGS, "MaxNameLength", 16);
 
         /// <summary>
-        /// The most players (humans, AI and spectators) a game lobby allows, at most 30. More than
-        /// eight needs a spawner that supports them, so the default is eight.
+        /// The most players (humans, AI and spectators) a game lobby allows, from 2 to 30. The default is eight.
         /// </summary>
         public int MaxPlayerCount => Math.Clamp(
             clientDefinitionsIni.GetIntValue(SETTINGS, "MaxPlayerCount", ProgramConstants.LEGACY_MAX_PLAYER_COUNT),

@@ -240,10 +240,6 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         protected virtual int MaxPlayerCount => MAX_PLAYER_COUNT;
 
         /// <summary>
-        /// The number of player slots in this lobby: its player limit, but at least eight, because AI
-        /// players could always fill a game up to eight players whatever the limit.
-        /// </summary>
-        /// <summary>
         /// The number of colors the lobby offers, not counting Random. When the client allows more
         /// than eight players, the first eight colors are offered and one more for each player beyond
         /// eight, so that larger games have colors to spare while normal games look as they always
@@ -277,6 +273,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             shownItems.AddRange(allItems.GetRange(0, itemCount));
         }
 
+        /// <summary>
+        /// The number of player slots in this lobby: its player limit, but at least eight, because AI
+        /// players could always fill a game up to eight players whatever the limit.
+        /// </summary>
         protected int PlayerSlotCount => Math.Min(MAX_PLAYER_COUNT, Math.Max(ProgramConstants.LEGACY_MAX_PLAYER_COUNT, MaxPlayerCount));
 
         protected List<int[]> RandomSelectors = new List<int[]>();
@@ -2210,7 +2210,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             foreach (GameLobbyDropDown dropDown in DropDowns)
                 dropDown.ApplyMapCode(mapIni, GameMode);
 
-            // On maps of more than eight players the spawner takes waypoints 0 to MaxPlayer - 1 as starting
+            // On maps of more than eight players the game takes waypoints 0 to MaxPlayer - 1 as starting
             // locations. MPMaps.ini can override the map's own player count, so pass on the count the client uses.
             if (Map.StartingWaypointCount > ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
                 mapIni.SetIntValue("Basic", "MaxPlayer", Map.StartingWaypointCount);

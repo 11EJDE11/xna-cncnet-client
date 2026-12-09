@@ -42,8 +42,7 @@ public class GameLobbyCheckBox : GameSessionCheckBox
 
     /// <summary>
     /// With more human players than this in the lobby, the check box is checked and can't be
-    /// changed, because the game turns the option on itself (low lag mode above 8 players).
-    /// 0, the default, means never.
+    /// changed. 0, the default, means never.
     /// </summary>
     public int ForcedAbovePlayers { get; private set; }
 
