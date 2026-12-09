@@ -47,6 +47,9 @@ namespace ClientGUI
                         case ItemsKind.Text:
                             for (int i = 0; i < Items.Count; i++)
                             {
+                                if (itemColorTextures.TryGetValue(i, out Texture2D oldTexture))
+                                    oldTexture.Dispose();
+
                                 // Text mode: use transparent 1x1 texture as placeholder
                                 var texture = AssetLoader.CreateTexture(AssetLoader.GetRGBAColorFromString("0,0,0,0"), 1, 1);
                                 Items[i].Texture = texture;
