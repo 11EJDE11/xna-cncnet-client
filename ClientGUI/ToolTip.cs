@@ -22,6 +22,12 @@ namespace ClientGUI
         public bool FollowCursor { get; set; }
 
         /// <summary>
+        /// How long the cursor has to stay on the control before the tooltip appears, in seconds.
+        /// If not set, the client-wide delay from <see cref="ClientConfiguration.ToolTipDelay"/> is used.
+        /// </summary>
+        public float? Delay { get; set; }
+
+        /// <summary>
         /// Creates a new tool tip and attaches it to the given control.
         /// </summary>
         /// <param name="windowManager">The window manager.</param>
@@ -131,7 +137,7 @@ namespace ClientGUI
             {
                 cursorTime += gameTime.ElapsedGameTime;
 
-                if (cursorTime > TimeSpan.FromSeconds(ClientConfiguration.Instance.ToolTipDelay))
+                if (cursorTime > TimeSpan.FromSeconds(Delay ?? ClientConfiguration.Instance.ToolTipDelay))
                 {
                     Alpha += ClientConfiguration.Instance.ToolTipAlphaRatePerSecond * (float)gameTime.ElapsedGameTime.TotalSeconds;
                     Visible = true;

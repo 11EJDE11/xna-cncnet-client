@@ -1,9 +1,13 @@
-﻿using Rampastring.XNAUI;
-using Rampastring.Tools;
+﻿using System;
+
 using ClientCore;
-using Rampastring.XNAUI.XNAControls;
 using ClientCore.Extensions;
+
 using Microsoft.Xna.Framework;
+
+using Rampastring.Tools;
+using Rampastring.XNAUI;
+using Rampastring.XNAUI.XNAControls;
 
 namespace ClientGUI
 {
@@ -45,6 +49,19 @@ namespace ClientGUI
             }
         }
 
+        private float? _initialToolTipDelay;
+        public float? ToolTipDelay
+        {
+            get => Initialized ? ToolTip?.Delay : _initialToolTipDelay;
+            set
+            {
+                if (Initialized)
+                    ToolTip.Delay = value;
+                else
+                    _initialToolTipDelay = value;
+            }
+        }
+
         public XNAClientLinkLabel(WindowManager windowManager) : base(windowManager) { }
 
         public string URL { get; set; }
@@ -54,7 +71,7 @@ namespace ClientGUI
         {
             base.Initialize();
 
-            ToolTip = new ToolTip(WindowManager, this) { Text = _initialToolTipText };
+            ToolTip = new ToolTip(WindowManager, this) { Text = _initialToolTipText, Delay = _initialToolTipDelay };
         }
 
         protected override void ParseControlINIAttribute(IniFile iniFile, string key, string value)
@@ -63,6 +80,9 @@ namespace ClientGUI
             {
                 case "ToolTip":
                     ToolTipText = value.FromIniString();
+                    return;
+                case "ToolTipDelay":
+                    ToolTipDelay = Math.Max(0f, Conversions.FloatFromString(value, 0f));
                     return;
                 case "URL":
                     URL = value;

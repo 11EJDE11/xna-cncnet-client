@@ -16,6 +16,7 @@ namespace ClientGUI
         public Texture2D UncheckedTexture { get; set; }
 
         private string _toolTipText { get; set; }
+        private float? _toolTipDelay;
         private ToolTip ToolTip { get; set; }
 
         private bool _checked { get; set; }
@@ -35,7 +36,7 @@ namespace ClientGUI
 
             base.Initialize();
 
-            ToolTip = new ToolTip(WindowManager, this);
+            ToolTip = new ToolTip(WindowManager, this) { Delay = _toolTipDelay };
             SetToolTipText(_toolTipText);
 
             if (Width == 0)
@@ -82,6 +83,13 @@ namespace ClientGUI
                     break;
                 case nameof(ToolTip):
                     SetToolTipText(value);
+                    break;
+                case "ToolTipDelay":
+                    _toolTipDelay = Math.Max(0f, Conversions.FloatFromString(value, 0f));
+
+                    if (ToolTip != null)
+                        ToolTip.Delay = _toolTipDelay;
+
                     break;
                 default:
                     base.ParseControlINIAttribute(iniFile, key, value);

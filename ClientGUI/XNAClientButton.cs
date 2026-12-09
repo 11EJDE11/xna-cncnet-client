@@ -24,6 +24,19 @@ namespace ClientGUI
             }
         }
 
+        private float? _initialToolTipDelay;
+        public float? ToolTipDelay
+        {
+            get => Initialized ? ToolTip?.Delay : _initialToolTipDelay;
+            set
+            {
+                if (Initialized)
+                    ToolTip.Delay = value;
+                else
+                    _initialToolTipDelay = value;
+            }
+        }
+
         public XNAClientButton(WindowManager windowManager) : base(windowManager)
         {
             FontIndex = 1;
@@ -48,7 +61,7 @@ namespace ClientGUI
             if (Width == 0)
                 Width = IdleTexture.Width;
 
-            ToolTip = new ToolTip(WindowManager, this) { Text = _initialToolTipText };
+            ToolTip = new ToolTip(WindowManager, this) { Text = _initialToolTipText, Delay = _initialToolTipDelay };
         }
 
         protected override void ParseControlINIAttribute(IniFile iniFile, string key, string value)
@@ -62,6 +75,11 @@ namespace ClientGUI
             else if (key == "ToolTip")
             {
                 ToolTipText = value.FromIniString();
+                return;
+            }
+            else if (key == "ToolTipDelay")
+            {
+                ToolTipDelay = Math.Max(0f, Conversions.FloatFromString(value, 0f));
                 return;
             }
 

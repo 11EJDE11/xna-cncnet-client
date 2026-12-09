@@ -205,6 +205,8 @@ _(inherits [XNAButton](#XNAButton))_
 [SOMECLIENTBUTTON] ; XNAClientButton
 MatchTextureSize=  ; boolean, the button's width and height will match its texture properties. 
 ToolTip=           ; text,    the tooltip for button.
+ToolTipDelay=      ; float,   seconds the cursor stays on the button before the tooltip appears. 0 shows it at once,
+                   ;          e.g. for icon-only buttons. Defaults to [General] ToolTipDelay in DTACnCNetClient.ini (0.67).
 ```
 
 #### [XNAClientToggleButton](https://github.com/CnCNet/xna-cncnet-client/blob/develop/ClientGUI/XNAClientToggleButton.cs)
@@ -216,6 +218,7 @@ _(inherits [XNAButton](#XNAButton))_
 CheckedTexture=          ; string, loads a texture with the specific file name with suffix as toggle button checked texture.
 UncheckedTexture=        ; string, loads a texture with the specific file name with suffix as toggle button unchecked texture.
 ToolTip=                 ; text, the tooltip for toggle button.
+ToolTipDelay=            ; float, seconds before the tooltip appears. Same as XNAClientButton's ToolTipDelay.
 ```
 
 #### [XNALinkButton](https://github.com/CnCNet/xna-cncnet-client/blob/develop/ClientGUI/XNALinkButton.cs)
@@ -251,6 +254,7 @@ _(inherits [XNACheckBox](#XNACheckbox))_
 ```ini
 [SOMECLIENTCHECKBOX] ; XNAClientCheckbox
 ToolTip=             ; text, the tooltip for checkbox.
+ToolTipDelay=        ; float, seconds before the tooltip appears. Same as XNAClientButton's ToolTipDelay.
 ```
 
 #### [XNADropDown](https://github.com/Rampastring/Rampastring.XNAUI/blob/master/XNAControls/XNADropDown.cs)
@@ -286,6 +290,7 @@ _(inherits XNADropDown)_
 ```ini
 [SOMECLIENTDROPDOWN] ; XNAClientDropDown
 ToolTip=            ; text, tooltip for dropdown.
+ToolTipDelay=       ; float, seconds before the tooltip appears. Same as XNAClientButton's ToolTipDelay.
 ```
 
 #### [XNAClientColorDropDown](https://github.com/CnCNet/xna-cncnet-client/blob/develop/ClientGUI/XNAClientColorDropDown.cs)
