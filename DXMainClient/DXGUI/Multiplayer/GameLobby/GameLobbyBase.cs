@@ -1352,11 +1352,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 rowParent.AddChild(ddPlayerStart);
                 rowParent.AddChild(ddPlayerTeam);
 
-                ReadINIForPlayerOptionControl(ddPlayerName, "ddPlayerName", i);
-                ReadINIForPlayerOptionControl(ddPlayerSide, "ddPlayerSide", i);
-                ReadINIForPlayerOptionControl(ddPlayerColor, "ddPlayerColor", i);
-                ReadINIForPlayerOptionControl(ddPlayerStart, "ddPlayerStart", i);
-                ReadINIForPlayerOptionControl(ddPlayerTeam, "ddPlayerTeam", i);
+                ReadINIForPlayerOptionControl(ddPlayerName, "ddPlayerName", i, scrollRows);
+                ReadINIForPlayerOptionControl(ddPlayerSide, "ddPlayerSide", i, scrollRows);
+                ReadINIForPlayerOptionControl(ddPlayerColor, "ddPlayerColor", i, scrollRows);
+                ReadINIForPlayerOptionControl(ddPlayerStart, "ddPlayerStart", i, scrollRows);
+                ReadINIForPlayerOptionControl(ddPlayerTeam, "ddPlayerTeam", i, scrollRows);
 
                 playerColorItems[i] = new List<XNADropDownItem>(ddPlayerColor.Items);
 
@@ -1404,8 +1404,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// <summary>
         /// Reads the INI section of a player option control. Layouts written for eight players define
         /// sections for rows 0 to 7 only, so the later rows use a copy of the first row's section.
+        /// A control in a row panel stays at the top of its row, as the row panel sets its position:
+        /// a Y in the INI, including one copied from the first row, would move it out of the row.
         /// </summary>
-        private void ReadINIForPlayerOptionControl(XNAControl control, string controlNamePrefix, int playerIndex)
+        private void ReadINIForPlayerOptionControl(XNAControl control, string controlNamePrefix, int playerIndex, bool inRowPanel)
         {
             if (playerIndex >= ProgramConstants.LEGACY_MAX_PLAYER_COUNT && !ConfigIni.SectionExists(control.Name))
             {
@@ -1423,6 +1425,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             }
 
             ReadINIForControl(control);
+
+            if (inRowPanel)
+                control.Y = 0;
         }
 
         /// <summary>
