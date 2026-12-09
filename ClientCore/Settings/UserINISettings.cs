@@ -34,6 +34,7 @@ namespace ClientCore
         private const bool DEFAULT_HIDE_PASSWORDED_GAMES = false;
         private const bool DEFAULT_HIDE_INCOMPATIBLE_GAMES = false;
         private const string LEGACY_MAX_PLAYER_COUNT_KEY = "MaxPlayerCount";
+        private const string MAX_GAME_PLAYER_COUNT_KEY = "MaxGamePlayerCount";
 
         private static int DEFAULT_MAX_PLAYER_COUNT => ClientConfiguration.Instance.MaxPlayerCount;
 
@@ -221,7 +222,7 @@ namespace ClientCore
             HideLockedGames = new BoolSetting(iniFile, GAME_FILTERS, "HideLockedGames", DEFAULT_HIDE_LOCKED_GAMES);
             HidePasswordedGames = new BoolSetting(iniFile, GAME_FILTERS, "HidePasswordedGames", DEFAULT_HIDE_PASSWORDED_GAMES);
             HideIncompatibleGames = new BoolSetting(iniFile, GAME_FILTERS, "HideIncompatibleGames", DEFAULT_HIDE_INCOMPATIBLE_GAMES);
-            MaxPlayerCount = new IntRangeSetting(iniFile, GAME_FILTERS, "MaxGamePlayerCount", DEFAULT_MAX_PLAYER_COUNT, 2, DEFAULT_MAX_PLAYER_COUNT);
+            MaxPlayerCount = new IntRangeSetting(iniFile, GAME_FILTERS, MAX_GAME_PLAYER_COUNT_KEY, DEFAULT_MAX_PLAYER_COUNT, 2, DEFAULT_MAX_PLAYER_COUNT);
             MigrateLegacyMaxPlayerCountFilter(iniFile);
 
             LoadFavoriteMaps(iniFile);
@@ -229,17 +230,25 @@ namespace ClientCore
 
         /// <summary>
         /// Older clients stored the filter under a key whose highest value, 8, meant "show every game".
-        /// Keep a stricter limit the user picked there, but don't let 8 hide the larger games.
+        /// Keep a stricter limit the user picked there, but don't let 8 hide the larger games, then
+        /// remove the old key.
         /// </summary>
         private void MigrateLegacyMaxPlayerCountFilter(IniFile iniFile)
         {
-            if (iniFile.KeyExists(GAME_FILTERS, "MaxGamePlayerCount"))
+            IniSection gameFilters = iniFile.GetSection(GAME_FILTERS);
+
+            if (gameFilters == null || !gameFilters.KeyExists(LEGACY_MAX_PLAYER_COUNT_KEY))
                 return;
 
-            int legacyValue = iniFile.GetIntValue(GAME_FILTERS, LEGACY_MAX_PLAYER_COUNT_KEY, -1);
+            int legacyValue = gameFilters.GetIntValue(LEGACY_MAX_PLAYER_COUNT_KEY, -1);
 
-            if (legacyValue >= 2 && legacyValue < ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+            if (!gameFilters.KeyExists(MAX_GAME_PLAYER_COUNT_KEY) &&
+                legacyValue >= 2 && legacyValue < ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+            {
                 MaxPlayerCount.Value = legacyValue;
+            }
+
+            gameFilters.RemoveKey(LEGACY_MAX_PLAYER_COUNT_KEY);
         }
 
         public IniFile SettingsIni { get; private set; }
