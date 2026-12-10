@@ -10,7 +10,7 @@ Breaking changes are not covered here; see [Migration.md](Migration.md) instead.
 
 - An optional, host-only "Auto Launch" checkbox is available for the CnCNet game lobby, letting the game start automatically once the room is full and all players are ready. See `chkAutoLaunch` under `MultiplayerGameLobby Controls` in [INISystem.md](INISystem.md).
 
-- Multi-column list boxes such as the game lobby map list support a new `HeaderHeight` key that sets the height of every column header, with the header text centered. See `XNAMultiColumnListBox` in [INISystem.md](INISystem.md).
+- Multi-column list boxes support a new `HeaderHeight` key that sets the height of every column header, with the header text centered. See `XNAMultiColumnListBox` in [INISystem.md](INISystem.md).
 
 ## 3.0.0
 
