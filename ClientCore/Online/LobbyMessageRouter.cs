@@ -19,6 +19,28 @@ public enum LobbyPacketKind
     Ack
 }
 
+/// <summary>The kinds of lobby message.</summary>
+public enum LobbyMessageKind
+{
+    /// <summary>A command: what goes to the IRC channel as a CTCP message.</summary>
+    Command,
+
+    /// <summary>A chat message: what goes to the IRC channel as a normal message, with its IRC formatting.</summary>
+    Chat
+}
+
+/// <summary>A lobby message to send or that was received.</summary>
+/// <remarks>
+/// The lobby can derive from it to keep its own data with a message that arrived over IRC: the router
+/// hands the same object back when it releases a held message.
+/// </remarks>
+public class LobbyMessage(LobbyMessageKind kind, string text)
+{
+    public LobbyMessageKind Kind { get; } = kind;
+
+    public string Text { get; } = text;
+}
+
 /// <summary>What <see cref="LobbyMessageRouter"/> needs from the lobby to send.</summary>
 public interface ILobbyLinkTransport
 {
@@ -57,8 +79,10 @@ public interface ILobbyLinkTransport
 /// the next sequence number it expects, and the sender sends unacknowledged packets again with an
 /// increasing delay.</para>
 ///
-/// <para>Data packet: epoch (u16), sequence number (u32), flags (u8), fragment (UTF-8). Acknowledgement:
-/// epoch (u16), next expected sequence number (u32). Little-endian.</para>
+/// <para>Data packet: epoch (u16), sequence number (u32), flags (u8), fragment (UTF-8). The flags say
+/// whether the fragment is a message's last, whether the message is chat, and whether the packet ends
+/// the sender's messages over the links. Acknowledgement: epoch (u16), next expected sequence number
+/// (u32). Little-endian.</para>
 ///
 /// <para>Not thread-safe: call every method from the same thread.</para>
 /// </remarks>
@@ -75,6 +99,7 @@ public sealed class LobbyMessageRouter
 
     private const byte FLAG_LAST_FRAGMENT = 0x01;
     private const byte FLAG_END = 0x02;
+    private const byte FLAG_CHAT = 0x04;
 
     private const int DATA_HEADER_SIZE = 7;
     private const int ACK_SIZE = 6;
@@ -105,7 +130,7 @@ public sealed class LobbyMessageRouter
     /// Raised with the sender's name and the message for each lobby message to handle that the router
     /// held: one that came over a link, or an IRC message that waited for the sender's link messages.
     /// </summary>
-    public event Action<string, string>? MessageReceived;
+    public event Action<string, LobbyMessage>? MessageReceived;
 
     /// <summary>
     /// Raised when this player's lobby messages go back to IRC because a player's link went down,
@@ -169,18 +194,22 @@ public sealed class LobbyMessageRouter
     /// Sends a lobby message to every other player over their links, if this player's lobby messages
     /// go that way. Returns false if they don't; send the message over IRC then.
     /// </summary>
-    public bool TrySend(string message, long nowMs)
+    public bool TrySend(LobbyMessage message, long nowMs)
     {
         if (!UsesLinks)
             return false;
 
-        byte[] bytes = Encoding.UTF8.GetBytes(message);
+        byte[] bytes = Encoding.UTF8.GetBytes(message.Text);
         List<byte[]> fragments = SplitIntoFragments(bytes);
+        byte kindFlags = message.Kind == LobbyMessageKind.Chat ? FLAG_CHAT : (byte)0;
 
         foreach (OutgoingStream stream in outgoingStreams.Values)
         {
             for (int i = 0; i < fragments.Count; i++)
-                QueueDataPacket(stream, i == fragments.Count - 1 ? FLAG_LAST_FRAGMENT : (byte)0, fragments[i], nowMs);
+            {
+                byte flags = (byte)(kindFlags | (i == fragments.Count - 1 ? FLAG_LAST_FRAGMENT : 0));
+                QueueDataPacket(stream, flags, fragments[i], nowMs);
+            }
         }
 
         return true;
@@ -189,13 +218,13 @@ public sealed class LobbyMessageRouter
     /// <summary>
     /// Handles a lobby message that arrived over IRC. Returns true if the lobby should handle it now,
     /// false if the router took it: a switch message, or a message held until the sender's link
-    /// messages before it are handled (<see cref="MessageReceived"/> gives it back later).
+    /// messages before it are handled (<see cref="MessageReceived"/> gives the same object back later).
     /// </summary>
     /// <param name="carriedOverLinks">
     /// Whether the message is one the sender would send over the links when they could. Messages that
     /// always go over IRC are never held.
     /// </param>
-    public bool OnIrcMessage(string sender, string message, bool carriedOverLinks)
+    public bool OnIrcMessage(string sender, LobbyMessage message, bool carriedOverLinks)
     {
         if (TryParseSwitch(message, out ushort switchEpoch))
         {
@@ -333,14 +362,14 @@ public sealed class LobbyMessageRouter
         senders.Clear();
     }
 
-    private static bool TryParseSwitch(string message, out ushort switchEpoch)
+    private static bool TryParseSwitch(LobbyMessage message, out ushort switchEpoch)
     {
         switchEpoch = 0;
 
-        if (!message.StartsWith(SWITCH_COMMAND + " ", StringComparison.Ordinal))
+        if (message.Kind != LobbyMessageKind.Command || !message.Text.StartsWith(SWITCH_COMMAND + " ", StringComparison.Ordinal))
             return false;
 
-        return ushort.TryParse(message.Substring(SWITCH_COMMAND.Length + 1), NumberStyles.None, CultureInfo.InvariantCulture, out switchEpoch);
+        return ushort.TryParse(message.Text.Substring(SWITCH_COMMAND.Length + 1), NumberStyles.None, CultureInfo.InvariantCulture, out switchEpoch);
     }
 
     private static List<byte[]> SplitIntoFragments(byte[] bytes)
@@ -409,8 +438,10 @@ public sealed class LobbyMessageRouter
         if ((flags & FLAG_LAST_FRAGMENT) == 0)
             return;
 
+        var kind = (flags & FLAG_CHAT) != 0 ? LobbyMessageKind.Chat : LobbyMessageKind.Command;
+
         if (stream.Complete.Count < MAX_HELD_PER_SENDER)
-            stream.Complete.Enqueue(Encoding.UTF8.GetString(stream.Partial.ToArray()));
+            stream.Complete.Enqueue(new LobbyMessage(kind, Encoding.UTF8.GetString(stream.Partial.ToArray())));
 
         stream.Partial.Clear();
     }
@@ -426,7 +457,7 @@ public sealed class LobbyMessageRouter
         return state;
     }
 
-    private static void HoldIrcMessage(SenderState state, string message)
+    private static void HoldIrcMessage(SenderState state, LobbyMessage message)
     {
         if (state.HeldIrcMessages.Count < MAX_HELD_PER_SENDER)
             state.HeldIrcMessages.Add(message);
@@ -496,11 +527,11 @@ public sealed class LobbyMessageRouter
         state.UsesLinks = false;
         state.UnreachableSinceMs = -1;
 
-        List<string> held = new(state.HeldIrcMessages);
+        List<LobbyMessage> held = new(state.HeldIrcMessages);
         state.HeldIrcMessages.Clear();
 
         // A held switch message makes the sender use the links again, and holds what follows it.
-        foreach (string message in held)
+        foreach (LobbyMessage message in held)
         {
             if (!senders.ContainsKey(sender))
                 return;
@@ -542,7 +573,7 @@ public sealed class LobbyMessageRouter
 
         public List<byte> Partial { get; } = new();
 
-        public Queue<string> Complete { get; } = new();
+        public Queue<LobbyMessage> Complete { get; } = new();
     }
 
     private sealed class SenderState
@@ -558,6 +589,6 @@ public sealed class LobbyMessageRouter
         /// <summary>The epochs whose streams have ended, with the sequence number after their last packet.</summary>
         public Dictionary<ushort, uint> FinishedEpochs { get; } = new();
 
-        public List<string> HeldIrcMessages { get; } = new();
+        public List<LobbyMessage> HeldIrcMessages { get; } = new();
     }
 }

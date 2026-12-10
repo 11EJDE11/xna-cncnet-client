@@ -360,21 +360,7 @@ namespace DTAClient.Online
             try
             {
                 // Previously there was an "ACTION" handling, to be compatible with Funky's client, but we don't officially support Funky's client anymore.
-
-                // Chat messages only support a single color, so the first color code determines the message color
-                // and all other formatting codes are removed so they aren't rendered as unknown characters
-                message = IRCFormatting.StripFormatting(message, out int colorIndex);
-
-                Color foreColor;
-                if (colorIndex > -1 && colorIndex < ircChatColors.Length)
-                    foreColor = ircChatColors[colorIndex].XnaColor;
-                else
-                    foreColor = cDefaultChatColor;
-
-                ChannelUser user = channel.Users.Find(senderName);
-                bool senderIsAdmin = user != null && user.IsAdmin;
-
-                channel.AddMessage(new ChatMessage(senderName, ident, senderIsAdmin, foreColor, DateTime.Now, message.Replace('\r', ' ')));
+                channel.AddMessage(CreateChatMessage(channel, senderName, ident, message));
             }
             catch (Exception ex)
             {
@@ -384,6 +370,27 @@ namespace DTAClient.Online
                 Debugger.Break();
 #endif
             }
+        }
+
+        /// <summary>
+        /// Creates the chat message to show for a channel message as it was sent, with its IRC formatting.
+        /// </summary>
+        public ChatMessage CreateChatMessage(Channel channel, string senderName, string ident, string message)
+        {
+            // Chat messages only support a single color, so the first color code determines the message color
+            // and all other formatting codes are removed so they aren't rendered as unknown characters
+            message = IRCFormatting.StripFormatting(message, out int colorIndex);
+
+            Color foreColor;
+            if (colorIndex > -1 && colorIndex < ircChatColors.Length)
+                foreColor = ircChatColors[colorIndex].XnaColor;
+            else
+                foreColor = cDefaultChatColor;
+
+            ChannelUser user = channel.Users.Find(senderName);
+            bool senderIsAdmin = user != null && user.IsAdmin;
+
+            return new ChatMessage(senderName, ident, senderIsAdmin, foreColor, DateTime.Now, message.Replace('\r', ' '));
         }
 
         public void OnCTCPParsed(string channelName, string userName, string message)

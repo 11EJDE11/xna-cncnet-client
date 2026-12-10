@@ -1174,43 +1174,74 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             Logger.Log("CnCNetGameLobby_CTCPReceived");
 
+            var message = new LobbyMessage(LobbyMessageKind.Command, e.Message);
+
             // The router holds a message from a player whose lobby messages go over the links until
             // their link messages sent before it are handled, and takes their switch messages.
-            if (!lobbyMessageRouter.OnIrcMessage(e.UserName, e.Message, IsCarriedOverLinks(e.Message)))
+            if (!lobbyMessageRouter.OnIrcMessage(e.UserName, message, IsCarriedOverLinks(e.Message)))
                 return;
 
-            HandleLobbyMessage(e.UserName, e.Message);
+            HandleLobbyMessage(e.UserName, message);
         }
 
         /// <summary>Handles a lobby message from a player, whether it came over IRC or a link.</summary>
-        private void HandleLobbyMessage(string sender, string message)
+        private void HandleLobbyMessage(string sender, LobbyMessage message)
         {
+            if (message.Kind == LobbyMessageKind.Chat)
+            {
+                ShowChatMessage(message is IrcChatMessage ircMessage
+                    ? ircMessage.ChatMessage
+                    : connectionManager.CreateChatMessage(channel, sender, channel.Users.Find(sender)?.IRCUser.Ident, message.Text));
+
+                return;
+            }
+
             foreach (CommandHandlerBase cmdHandler in ctcpCommandHandlers)
             {
-                if (cmdHandler.Handle(sender, message))
+                if (cmdHandler.Handle(sender, message.Text))
                 {
                     UpdateDiscordPresence();
                     return;
                 }
             }
 
-            Logger.Log("Unhandled CTCP command: " + message + " from " + sender);
+            Logger.Log("Unhandled CTCP command: " + message.Text + " from " + sender);
         }
 
         private void Channel_MessageAdded(object sender, IRCMessageEventArgs e)
         {
-            if (cncnetUserData.IsIgnored(e.Message.SenderIdent))
+            string senderName = e.Message.SenderName;
+
+            // Another player's chat keeps its place among their lobby messages, like their commands.
+            if (senderName != null && senderName != ProgramConstants.PLAYERNAME &&
+                !lobbyMessageRouter.OnIrcMessage(senderName, new IrcChatMessage(e.Message), carriedOverLinks: true))
+            {
+                return;
+            }
+
+            ShowChatMessage(e.Message);
+        }
+
+        private void ShowChatMessage(ChatMessage chatMessage)
+        {
+            if (cncnetUserData.IsIgnored(chatMessage.SenderIdent))
             {
                 lbChatMessages.AddMessage(new ChatMessage(Color.Silver,
-                    string.Format("Message blocked from {0}".L10N("Client:Main:MessageBlockedFromPlayer"), e.Message.SenderName)));
+                    string.Format("Message blocked from {0}".L10N("Client:Main:MessageBlockedFromPlayer"), chatMessage.SenderName)));
             }
             else
             {
-                lbChatMessages.AddMessage(e.Message);
+                lbChatMessages.AddMessage(chatMessage);
 
-                if (e.Message.SenderName != null)
+                if (chatMessage.SenderName != null)
                     sndMessageSound.Play();
             }
+        }
+
+        /// <summary>A chat message that arrived over IRC, kept whole while the lobby message router holds it.</summary>
+        private sealed class IrcChatMessage(ChatMessage chatMessage) : LobbyMessage(LobbyMessageKind.Chat, chatMessage.Message)
+        {
+            public ChatMessage ChatMessage { get; } = chatMessage;
         }
 
         /// <summary>
@@ -1415,13 +1446,22 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// </summary>
         private void SendLobbyMessage(string message, QueuedMessageType messageType, int priority, bool replace = false)
         {
+            if (!TrySendOverLinks(new LobbyMessage(LobbyMessageKind.Command, message)))
+                channel.SendCTCPMessage(message, messageType, priority, replace);
+        }
+
+        /// <summary>
+        /// Sends a lobby message to the other players over their V3 links, if every player can be reached
+        /// that way. Returns false if not; send it over IRC then.
+        /// </summary>
+        private bool TrySendOverLinks(LobbyMessage message)
+        {
             long now = V3Clock.NowMs;
 
             // A player who has just joined has no link yet: they must get this message over IRC.
             UpdateLobbyMessageRoute(now);
 
-            if (!lobbyMessageRouter.TrySend(message, now))
-                channel.SendCTCPMessage(message, messageType, priority, replace);
+            return lobbyMessageRouter.TrySend(message, now);
         }
 
         /// <summary>The lobby messages that always go over IRC, because they set up the links.</summary>
@@ -2664,7 +2704,16 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 Port = localPlayer.Port,
             };
         }
-        protected override void SendChatMessage(string message) => channel.SendChatMessage(message, chatColor);
+        protected override void SendChatMessage(string message)
+        {
+            if (!TrySendOverLinks(new LobbyMessage(LobbyMessageKind.Chat, Channel.FormatChatMessage(message, chatColor))))
+            {
+                channel.SendChatMessage(message, chatColor);
+                return;
+            }
+
+            channel.AddMessage(new ChatMessage(ProgramConstants.PLAYERNAME, chatColor.XnaColor, DateTime.Now, message));
+        }
 
         #region Notifications
 
