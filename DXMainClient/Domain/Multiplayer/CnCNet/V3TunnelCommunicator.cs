@@ -57,8 +57,7 @@ public enum TunnelPacketType : byte
     Filler = 0x12,
 
     // Game lobby messages carried over a pair's current path instead of IRC, and their
-    // acknowledgements. Sent only to peers whose heartbeats carry FLAG_LOBBY_MESSAGES. See
-    // ClientCore.Online.LobbyMessageRouter for the payloads.
+    // acknowledgements. See ClientCore.Online.LobbyMessageRouter for the payloads.
     LobbyData = 0x13,
     LobbyAck = 0x14
 }

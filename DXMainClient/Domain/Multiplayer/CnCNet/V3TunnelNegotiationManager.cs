@@ -80,7 +80,7 @@ public class V3TunnelNegotiationManager
 
     /// <summary>
     /// Whether a player's link can carry game lobby messages: dynamic tunnels are in use, the link
-    /// is connected and has carried traffic both ways recently, and the player's client can receive them.
+    /// is connected and has carried traffic both ways recently.
     /// </summary>
     public bool IsLobbyLinkReady(string playerName)
     {
@@ -89,7 +89,7 @@ public class V3TunnelNegotiationManager
 
         V3PairLink? link = FindPlayer(playerName)?.Link;
 
-        return link != null && link.PeerSupportsLobbyMessages && link.IsLive(LOBBY_LINK_MAX_SILENCE_MS);
+        return link != null && link.IsLive(LOBBY_LINK_MAX_SILENCE_MS);
     }
 
     /// <summary>Sends a game lobby packet to a player over their link. Returns false if it can't be sent now.</summary>

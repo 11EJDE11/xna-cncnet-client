@@ -72,9 +72,6 @@ public sealed class V3Heartbeat
     /// </summary>
     public const byte FLAG_ON_PRIMARY = 0x20;
 
-    /// <summary>The sender can receive game lobby messages over the pair (LobbyData and LobbyAck packets).</summary>
-    public const byte FLAG_LOBBY_MESSAGES = 0x40;
-
     public const byte SECTION_FALLBACK_LIST = 1;
     public const byte SECTION_PING_TABLE = 2;
     public const byte SECTION_P2P_CANDIDATES = 3;
