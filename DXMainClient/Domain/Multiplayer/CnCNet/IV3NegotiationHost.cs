@@ -68,4 +68,10 @@ public interface IV3NegotiationHost
     /// can keep its ping display live.
     /// </summary>
     void OnPairPingUpdated(PlayerInfo player, int ping);
+
+    /// <summary>
+    /// Raised when a game lobby packet (<see cref="TunnelPacketType.LobbyData"/> or
+    /// <see cref="TunnelPacketType.LobbyAck"/>) arrives over a player's link, in the order they arrived.
+    /// </summary>
+    void OnLobbyPacketReceived(string playerName, TunnelPacketType packetType, byte[] payload);
 }

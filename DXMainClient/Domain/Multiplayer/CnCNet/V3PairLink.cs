@@ -268,6 +268,7 @@ public sealed class V3PairLink
     private bool _launchGap;
     private bool _inGame;
     private bool _peerP2P;
+    private bool _peerLobbyMessages;
     private bool _peerHasOurCandidates;
     private bool _havePeerCandidates;
     private string? _lastPeerCandidates;
@@ -333,6 +334,22 @@ public sealed class V3PairLink
 
     /// <summary>The measured round trip (ms) moved; raised at most once a second.</summary>
     public event Action<V3PairLink, int>? PingUpdated;
+
+    /// <summary>
+    /// A game lobby packet (<see cref="TunnelPacketType.LobbyData"/> or <see cref="TunnelPacketType.LobbyAck"/>)
+    /// arrived from the peer on one of the pair's paths. Raised on the receive thread.
+    /// </summary>
+    public event Action<V3PairLink, TunnelPacketType, byte[]>? LobbyPacketReceived;
+
+    /// <summary>Whether the peer's heartbeats say it can receive game lobby packets.</summary>
+    public bool PeerSupportsLobbyMessages
+    {
+        get
+        {
+            lock (_lock)
+                return _peerLobbyMessages;
+        }
+    }
 
     public NegotiationStatus Status
     {
@@ -1681,6 +1698,7 @@ public sealed class V3PairLink
             Flags = (byte)((inGame ? V3Heartbeat.FLAG_IN_GAME : 0) |
                            (path == _primary ? V3Heartbeat.FLAG_ON_PRIMARY : 0) |
                            extraFlags |
+                           V3Heartbeat.FLAG_LOBBY_MESSAGES |
                            (_p2pEnabled ? V3Heartbeat.FLAG_P2P : 0) |
                            (_havePeerCandidates ? V3Heartbeat.FLAG_HAVE_P2P_CANDIDATES : 0)),
             TimeMs = (uint)now,
@@ -1774,6 +1792,8 @@ public sealed class V3PairLink
             return;
         }
 
+        byte[]? lobbyPayload = null;
+
         lock (_lock)
         {
             if (_state is not (LinkState.BringingUp or LinkState.Connected))
@@ -1821,9 +1841,35 @@ public sealed class V3PairLink
             {
                 path.CountReceived(now);
             }
+            else if ((packetType is TunnelPacketType.LobbyData or TunnelPacketType.LobbyAck) && _state == LinkState.Connected)
+            {
+                path.CountReceived(now);
+                lobbyPayload = payload.ToArray();
+            }
         }
 
+        if (lobbyPayload != null)
+            LobbyPacketReceived?.Invoke(this, packetType, lobbyPayload);
+
         DispatchEvents();
+    }
+
+    /// <summary>
+    /// Sends a game lobby packet to the peer on the pair's current path. Returns false if the pair
+    /// isn't connected or the peer can't receive lobby packets.
+    /// </summary>
+    public bool SendLobbyPacket(TunnelPacketType packetType, byte[] payload)
+    {
+        lock (_lock)
+        {
+            if (_state != LinkState.Connected || _primary == null || !_peerLobbyMessages)
+                return false;
+
+            // Counted like heartbeats and filler, which the peer's loss figures expect
+            _primary.CountSent();
+            _tunnelHandler.SendPacket(_primary.Tunnel, Local.Id, Remote.Id, packetType, payload);
+            return true;
+        }
     }
 
     private bool TryAcceptPeerRestart(long now)
@@ -1886,6 +1932,7 @@ public sealed class V3PairLink
         _peerGoodbye = (heartbeat.Flags & V3Heartbeat.FLAG_GOODBYE) != 0;
         _peerInGame = (heartbeat.Flags & V3Heartbeat.FLAG_IN_GAME) != 0;
         _peerP2P = (heartbeat.Flags & V3Heartbeat.FLAG_P2P) != 0;
+        _peerLobbyMessages = (heartbeat.Flags & V3Heartbeat.FLAG_LOBBY_MESSAGES) != 0;
         _peerHasOurCandidates = (heartbeat.Flags & V3Heartbeat.FLAG_HAVE_P2P_CANDIDATES) != 0;
 
         if (_peerGoodbye)
