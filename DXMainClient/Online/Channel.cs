@@ -278,10 +278,10 @@ namespace DTAClient.Online
                 "PRIVMSG " + ChannelName + " :" + FormatChatMessage(message, color));
         }
 
-        /// <summary>Whether a message of this channel is still waiting in the send queue.</summary>
+        /// <summary>Whether a message is still waiting in the send queue.</summary>
         public bool IsMessageQueued(QueuedMessage qm) => connection.IsMessageQueued(qm);
 
-        /// <summary>Takes a message of this channel out of the send queue, if it is still waiting there.</summary>
+        /// <summary>Takes a message out of the send queue, if it is still waiting there.</summary>
         public void RemoveQueuedMessage(QueuedMessage qm) => connection.RemoveQueuedMessage(qm);
 
         /// <summary>Gives a chat message the IRC formatting it is sent with.</summary>

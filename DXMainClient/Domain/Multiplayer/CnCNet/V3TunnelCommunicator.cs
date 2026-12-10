@@ -56,9 +56,9 @@ public enum TunnelPacketType : byte
     // loss figures and otherwise ignored.
     Filler = 0x12,
 
-    // Game lobby messages carried over a pair's current path instead of IRC, and their
+    // Game lobby messages carried over a pair's current path, and their
     // acknowledgements. Each starts with the pair's session number (u32); see
-    // ClientCore.Online.LobbyMessageRouter for the rest of the payload.
+    // LobbyMessageRouter for the rest of the payload.
     LobbyData = 0x13,
     LobbyAck = 0x14
 }

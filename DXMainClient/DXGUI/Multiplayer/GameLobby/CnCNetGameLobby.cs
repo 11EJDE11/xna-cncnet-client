@@ -8,7 +8,6 @@ using System.Text;
 using ClientCore;
 using ClientCore.Extensions;
 using ClientCore.Launch;
-using ClientCore.Online;
 
 using ClientGUI;
 
@@ -110,7 +109,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 new StringCommandHandler("GSETTINGS", ApplyGameLobbySettings)
             };
 
-            lobbyMessageRouter = new LobbyMessageRouter(new LobbyLinkTransport(this));
+            lobbyMessageRouter = new LobbyMessageRouter(new LobbyMessageTransport(this));
             lobbyMessageRouter.MessageReceived += HandleLobbyMessage;
 
             MapSharer.MapDownloadFailed += MapSharer_MapDownloadFailed;
@@ -164,7 +163,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// <summary>Numbers the lobby messages, and carries them over the players' V3 links.</summary>
         private readonly LobbyMessageRouter lobbyMessageRouter;
 
-        private XNATimerControl lobbyRouteTimer;
+        private XNATimerControl lobbyMessageTimer;
 
         /// <summary>
         /// Whether this player's lobby messages are numbered and sent by the lobby message router:
@@ -304,11 +303,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             // A control of its own, like the broadcast timer: the lobby itself isn't updated
             // while it is switched off in the top bar.
-            lobbyRouteTimer = new XNATimerControl(WindowManager);
-            lobbyRouteTimer.AutoReset = true;
-            lobbyRouteTimer.Interval = TimeSpan.FromMilliseconds(LOBBY_ROUTE_UPDATE_INTERVAL_MS);
-            lobbyRouteTimer.Enabled = false;
-            lobbyRouteTimer.TimeElapsed += LobbyRouteTimer_TimeElapsed;
+            lobbyMessageTimer = new XNATimerControl(WindowManager);
+            lobbyMessageTimer.AutoReset = true;
+            lobbyMessageTimer.Interval = TimeSpan.FromMilliseconds(LOBBY_MESSAGE_UPDATE_INTERVAL_MS);
+            lobbyMessageTimer.Enabled = false;
+            lobbyMessageTimer.TimeElapsed += LobbyMessageTimer_TimeElapsed;
 
             tunnelSelectionWindow = new TunnelSelectionWindow(WindowManager, tunnelHandler);
             tunnelSelectionWindow.Initialize();
@@ -333,7 +332,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             mapSharingConfirmationPanel.MapDownloadConfirmed += MapSharingConfirmationPanel_MapDownloadConfirmed;
 
             WindowManager.AddAndInitializeControl(gameBroadcastTimer);
-            WindowManager.AddAndInitializeControl(lobbyRouteTimer);
+            WindowManager.AddAndInitializeControl(lobbyMessageTimer);
 
             globalContextMenu = new GlobalContextMenu(WindowManager, connectionManager, cncnetUserData, pmWindow);
             AddChild(globalContextMenu);
@@ -393,8 +392,8 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             _negotiator.RegenerateV3PlayerInfos();
 
-            lobbyRouteTimer.Enabled = true;
-            lobbyRouteTimer.Start();
+            lobbyMessageTimer.Enabled = true;
+            lobbyMessageTimer.Start();
 
             this._tunnelMode = TunnelModeExtensions.FromTunnel(tunnel);
 
@@ -923,7 +922,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             _negotiator.ClearAll();
             lobbyMessageRouter.Reset();
-            lobbyRouteTimer.Enabled = false;
+            lobbyMessageTimer.Enabled = false;
             numbersLobbyMessages = false;
             replaceableIrcMessages.Clear();
             latestPlayerOptions = null;
@@ -1241,8 +1240,8 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             if (message.Kind == LobbyMessageKind.Chat)
             {
-                // Blocked users are recognized by ident. A numbered chat message doesn't come with
-                // it, but the sender's earlier IRC messages have: those that set up their link.
+                // Blocked users are recognized by ident, which a numbered chat message doesn't
+                // come with. The sender's earlier IRC messages have recorded it.
                 string ident = connectionManager.UserList.FirstOrDefault(user => user.Name == sender)?.Ident
                     ?? channel.Users.Find(sender)?.IRCUser.Ident;
 
@@ -1469,10 +1468,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         void IV3NegotiationHost.OnNegotiationsRestarted() => _allNegotiationsCompleteMessageShown = false;
 
         void IV3NegotiationHost.OnLobbyPacketReceived(string playerName, TunnelPacketType packetType, byte[] payload)
-        {
-            var kind = packetType == TunnelPacketType.LobbyData ? LobbyPacketKind.Data : LobbyPacketKind.Ack;
-            lobbyMessageRouter.OnPacket(playerName, kind, payload, V3Clock.NowMs);
-        }
+            => lobbyMessageRouter.OnPacket(playerName, packetType, payload);
 
         /// <summary>
         /// Sends a lobby message to the other players. With dynamic tunnels it is numbered and goes
@@ -1517,8 +1513,8 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             long now = V3Clock.NowMs;
 
-            // A player who has just joined has no link yet: they must get this message over IRC.
-            UpdateLobbyMessageRoute(now);
+            // So the router knows of a player who has just joined: they must get this message over IRC
+            UpdateLobbyMessageRouter(now);
             lobbyMessageRouter.Send(message, now);
         }
 
@@ -1553,17 +1549,17 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         }
 
         /// <summary>
-        /// Every <see cref="LOBBY_ROUTE_UPDATE_INTERVAL_MS"/>: opens and closes the lobby message
+        /// Every <see cref="LOBBY_MESSAGE_UPDATE_INTERVAL_MS"/>: opens and closes the lobby message
         /// streams to the other players as their links require, and sends unacknowledged link
         /// messages again.
         /// </summary>
-        private void LobbyRouteTimer_TimeElapsed(object sender, EventArgs e)
+        private void LobbyMessageTimer_TimeElapsed(object sender, EventArgs e)
         {
             if (channel != null)
-                UpdateLobbyMessageRoute(V3Clock.NowMs);
+                UpdateLobbyMessageRouter(V3Clock.NowMs);
         }
 
-        private void UpdateLobbyMessageRoute(long now)
+        private void UpdateLobbyMessageRouter(long now)
         {
             // Everyone in the channel, not only the players: someone there without a link, such
             // as a host that is not a player itself, only gets what is sent over IRC.
@@ -1579,7 +1575,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         }
 
         /// <summary>How often the lobby message streams and retransmissions are checked.</summary>
-        private const long LOBBY_ROUTE_UPDATE_INTERVAL_MS = 100;
+        private const long LOBBY_MESSAGE_UPDATE_INTERVAL_MS = 100;
 
         /// <summary>A lobby message of this player that the lobby message router numbers.</summary>
         private sealed class NumberedLobbyMessage(LobbyMessageKind kind, string text, string replaceKey) : LobbyMessage(kind, text)
@@ -1598,11 +1594,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// Sends the lobby message router's packets over the players' V3 links, and its numbered
         /// messages to the channel.
         /// </summary>
-        private sealed class LobbyLinkTransport(CnCNetGameLobby lobby) : ILobbyLinkTransport
+        private sealed class LobbyMessageTransport(CnCNetGameLobby lobby) : ILobbyMessageTransport
         {
-            public bool SendPacket(string playerName, LobbyPacketKind kind, byte[] payload)
-                => lobby._negotiator.SendLobbyPacket(playerName,
-                    kind == LobbyPacketKind.Data ? TunnelPacketType.LobbyData : TunnelPacketType.LobbyAck, payload);
+            public void SendPacket(string playerName, TunnelPacketType packetType, byte[] payload)
+                => lobby._negotiator.SendLobbyPacket(playerName, packetType, payload);
 
             public void SendIrcMessage(LobbyMessage message, uint number)
                 => lobby.SendNumberedIrcMessage((NumberedLobbyMessage)message, number);
