@@ -991,10 +991,19 @@ namespace DTAClient.Online
             SendMessage("NICK " + ProgramConstants.PLAYERNAME);
         }
 
-        public void QueueMessage(QueuedMessageType type, int priority, string message, bool replace = false)
+        public QueuedMessage QueueMessage(QueuedMessageType type, int priority, string message, bool replace = false)
         {
             QueuedMessage qm = new QueuedMessage(message, type, priority, replace);
             QueueMessage(qm);
+
+            return qm;
+        }
+
+        /// <summary>Whether a message is still waiting in the send queue.</summary>
+        public bool IsMessageQueued(QueuedMessage qm)
+        {
+            lock (messageQueueLocker)
+                return MessageQueue.Contains(qm);
         }
 
         public void QueueMessage(QueuedMessageType type, int priority, int delay, string message)

@@ -270,13 +270,20 @@ namespace DTAClient.Online
             MessageAdded?.Invoke(this, new IRCMessageEventArgs(message));
         }
 
-        public void SendChatMessage(string message, IRCColor color)
+        /// <param name="message">The chat message.</param>
+        /// <param name="color">The color of the chat message.</param>
+        /// <param name="priority">The priority of the message in the send queue.</param>
+        /// <returns>The message as it was put in the send queue.</returns>
+        public QueuedMessage SendChatMessage(string message, IRCColor color, int priority = 0)
         {
             AddMessage(new ChatMessage(ProgramConstants.PLAYERNAME, color.XnaColor, DateTime.Now, message));
 
-            connection.QueueMessage(QueuedMessageType.CHAT_MESSAGE, 0,
+            return connection.QueueMessage(QueuedMessageType.CHAT_MESSAGE, priority,
                 "PRIVMSG " + ChannelName + " :" + FormatChatMessage(message, color));
         }
+
+        /// <summary>Whether a message of this channel is still waiting in the send queue.</summary>
+        public bool IsMessageQueued(QueuedMessage qm) => connection.IsMessageQueued(qm);
 
         /// <summary>Gives a chat message the IRC formatting it is sent with.</summary>
         public static string FormatChatMessage(string message, IRCColor color)
@@ -289,12 +296,13 @@ namespace DTAClient.Online
         ///     This can be used to help prevent flooding for multiple options that are changed quickly. It allows for a single message
         ///     for multiple changes.
         /// </param>
-        public void SendCTCPMessage(string message, QueuedMessageType qmType, int priority, bool replace = false)
+        /// <returns>The message as it was put in the send queue.</returns>
+        public QueuedMessage SendCTCPMessage(string message, QueuedMessageType qmType, int priority, bool replace = false)
         {
             char CTCPChar1 = (char)58;
             char CTCPChar2 = (char)01;
 
-            connection.QueueMessage(qmType, priority,
+            return connection.QueueMessage(qmType, priority,
                 "NOTICE " + ChannelName + " " + CTCPChar1 + CTCPChar2 + message + CTCPChar2, replace);
         }
 

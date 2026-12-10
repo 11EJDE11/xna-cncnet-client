@@ -52,7 +52,7 @@ public interface ILobbyLinkTransport
 
     /// <summary>
     /// Sends a message to the lobby's IRC channel, after every lobby message already waiting to be
-    /// sent there.
+    /// sent there. The lobby messages sent to the channel later must not be sent before it either.
     /// </summary>
     void SendIrcMessage(string message);
 }
@@ -70,9 +70,15 @@ public interface ILobbyLinkTransport
 /// <para>Moving to the links, the player sends <see cref="SWITCH_COMMAND"/> with a new epoch number
 /// over IRC, after their earlier IRC messages. A receiver holds the player's link messages of that
 /// epoch until the switch message arrives, so none of them is handled before an older IRC message.
-/// Moving back to IRC, the player sends an end packet over each link that is still up. A receiver
+/// Moving back to IRC, the player sends an end packet over every link, and keeps sending it until it
+/// is acknowledged or its receiver leaves, so it arrives once a link that was down is back. A receiver
 /// holds the player's IRC messages until the end packet arrives, or until the link has been down for
-/// <see cref="LINK_DOWN_FALLBACK_MS"/>.</para>
+/// <see cref="LINK_DOWN_FALLBACK_MS"/>: then it stops waiting, and answers that epoch's later packets
+/// with an acknowledgement that says so. A sender still using the epoch treats that as a lost link.</para>
+///
+/// <para>A player who joins after an epoch began can still get its switch message, sent late from a
+/// full IRC send queue, but none of its packets. So the sender also sends the end packet of its last
+/// epoch to everyone who joins, and a receiver stops waiting for an epoch once a later one has ended.</para>
 ///
 /// <para>Over a link, a message is split into fragments of at most <see cref="MAX_FRAGMENT_BYTES"/>
 /// bytes, each a data packet with a sequence number. The receiver acknowledges every data packet with
@@ -82,7 +88,7 @@ public interface ILobbyLinkTransport
 /// <para>Data packet: epoch (u16), sequence number (u32), flags (u8), fragment (UTF-8). The flags say
 /// whether the fragment is a message's last, whether the message is chat, and whether the packet ends
 /// the sender's messages over the links. Acknowledgement: epoch (u16), next expected sequence number
-/// (u32). Little-endian.</para>
+/// (u32), or <c>0xFFFFFFFF</c> once the receiver is done with the epoch. Little-endian.</para>
 ///
 /// <para>Not thread-safe: call every method from the same thread.</para>
 /// </remarks>
@@ -97,6 +103,15 @@ public sealed class LobbyMessageRouter
     /// <summary>How long a sender's link may be down before its held IRC messages are handled without the end packet.</summary>
     public const long LINK_DOWN_FALLBACK_MS = 3000;
 
+    /// <summary>
+    /// How long after losing a link this player's lobby messages stay on IRC, which limits the switch
+    /// messages and repeated lobby state a link that keeps failing puts on IRC.
+    /// </summary>
+    public const long LINK_LOST_HOLD_OFF_MS = 5000;
+
+    /// <summary>The longest lobby message accepted over a link, in bytes. A longer one is dropped.</summary>
+    public const int MAX_MESSAGE_BYTES = 16 * 1024;
+
     private const byte FLAG_LAST_FRAGMENT = 0x01;
     private const byte FLAG_END = 0x02;
     private const byte FLAG_CHAT = 0x04;
@@ -107,10 +122,24 @@ public sealed class LobbyMessageRouter
     private const long FIRST_RETRY_MS = 300;
     private const long MAX_RETRY_MS = 2000;
 
-    /// <summary>The most packets and messages held for one sender, which bounds what a sender can make us store.</summary>
-    private const int MAX_HELD_PER_SENDER = 1024;
+    /// <summary>How often a sender is told that we stopped waiting for its epoch's packets, until it shows that it knows.</summary>
+    private const long ABANDONED_ANNOUNCE_INTERVAL_MS = 1000;
 
-    /// <summary>The most ended epochs remembered per sender, to acknowledge their packets sent again.</summary>
+    /// <summary>The acknowledged sequence number that says the receiver is done with the epoch.</summary>
+    private const uint EPOCH_CLOSED = uint.MaxValue;
+
+    // What is held for one sender is bounded by these four and MAX_MESSAGE_BYTES.
+
+    /// <summary>The most complete messages held in one of a sender's epochs, and the most IRC messages held for a sender.</summary>
+    private const int MAX_HELD_MESSAGES = 1024;
+
+    /// <summary>The most epochs of one sender with packets held at a time.</summary>
+    private const int MAX_STREAMS_PER_SENDER = 8;
+
+    /// <summary>How far ahead of the next expected packet a packet may be to be kept.</summary>
+    private const int MAX_OUT_OF_ORDER_PACKETS = 256;
+
+    /// <summary>The most ended epochs remembered per sender, to answer their packets sent again.</summary>
     private const int MAX_FINISHED_EPOCHS = 16;
 
     private readonly ILobbyLinkTransport transport;
@@ -119,7 +148,15 @@ public sealed class LobbyMessageRouter
     private readonly List<OutgoingStream> endingStreams = new();
     private readonly Dictionary<string, SenderState> senders = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The players who are sent the current epoch's packets, or were sent its end packet. Any other
+    /// player may still get the epoch's switch message from the IRC send queue, having joined since.
+    /// </summary>
+    private readonly HashSet<string> epochPeers = new(StringComparer.Ordinal);
+
     private ushort epoch;
+    private bool epochStarted;
+    private long linksAllowedAtMs;
 
     public LobbyMessageRouter(ILobbyLinkTransport transport)
     {
@@ -145,20 +182,29 @@ public sealed class LobbyMessageRouter
     /// Moves this player's lobby messages to the links or back to IRC, as the players and their
     /// links require. Call it regularly.
     /// </summary>
-    /// <param name="peers">The other players in the lobby.</param>
+    /// <param name="peers">Everyone else who gets the lobby's IRC messages.</param>
     /// <param name="isReachable">Whether a player's link can carry lobby messages.</param>
     public void UpdateRoute(IReadOnlyCollection<string> peers, Func<string, bool> isReachable, long nowMs)
     {
+        epochPeers.RemoveWhere(peer => !peers.Contains(peer));
+
         if (!UsesLinks)
         {
-            if (peers.Count == 0 || !peers.All(isReachable))
+            EndEpochForNewPeers(peers, nowMs);
+
+            if (nowMs < linksAllowedAtMs || peers.Count == 0 || !peers.All(isReachable))
                 return;
 
             epoch = unchecked((ushort)(epoch + 1));
+            epochStarted = true;
             UsesLinks = true;
+            epochPeers.Clear();
 
             foreach (string peer in peers)
+            {
                 outgoingStreams[peer] = new OutgoingStream(peer, epoch);
+                epochPeers.Add(peer);
+            }
 
             transport.SendIrcMessage(SWITCH_COMMAND + " " + epoch.ToString(CultureInfo.InvariantCulture));
             return;
@@ -167,27 +213,68 @@ public sealed class LobbyMessageRouter
         foreach (string departed in outgoingStreams.Keys.Where(peer => !peers.Contains(peer)).ToList())
             outgoingStreams.Remove(departed);
 
-        bool linkLost = outgoingStreams.Keys.Any(peer => !isReachable(peer));
+        bool linkLost = outgoingStreams.Values.Any(stream => stream.ClosedByPeer || !isReachable(stream.Peer));
         bool peerJoined = peers.Any(peer => !outgoingStreams.ContainsKey(peer));
 
         if (!linkLost && !peerJoined)
+            return;
+
+        LeaveLinks(nowMs);
+        EndEpochForNewPeers(peers, nowMs);
+
+        if (linkLost)
+        {
+            linksAllowedAtMs = nowMs + LINK_LOST_HOLD_OFF_MS;
+            LinkLost?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// Sends the end packet of the last epoch to the players who joined after it began. One of them
+    /// who gets a switch message of this player, sent late from a full IRC send queue, would
+    /// otherwise hold this player's IRC messages for link messages that are never sent to them.
+    /// </summary>
+    private void EndEpochForNewPeers(IReadOnlyCollection<string> peers, long nowMs)
+    {
+        if (!epochStarted)
+            return;
+
+        foreach (string peer in peers)
+        {
+            if (!epochPeers.Add(peer))
+                continue;
+
+            var stream = new OutgoingStream(peer, epoch);
+            QueueDataPacket(stream, FLAG_END, [], nowMs);
+            endingStreams.Add(stream);
+        }
+    }
+
+    /// <summary>
+    /// Moves this player's lobby messages back to IRC now, and tells the other players over their
+    /// links. <see cref="UpdateRoute"/> does this as the links require; call it before the links are
+    /// taken down on purpose, so the other players don't have to wait for them to time out.
+    /// </summary>
+    public void LeaveLinks(long nowMs)
+    {
+        if (!UsesLinks)
             return;
 
         UsesLinks = false;
 
         foreach (OutgoingStream stream in outgoingStreams.Values)
         {
-            if (!isReachable(stream.Peer))
+            // A peer that is done with the epoch doesn't wait for its end.
+            if (stream.ClosedByPeer)
                 continue;
 
+            // Also over a link that is down: the peer waits for the end packet if the link comes
+            // back before the peer stops waiting for it.
             QueueDataPacket(stream, FLAG_END, [], nowMs);
             endingStreams.Add(stream);
         }
 
         outgoingStreams.Clear();
-
-        if (linkLost)
-            LinkLost?.Invoke();
     }
 
     /// <summary>
@@ -262,39 +349,49 @@ public sealed class LobbyMessageRouter
         ushort packetEpoch = BinaryPrimitives.ReadUInt16LittleEndian(payload);
         uint sequence = BinaryPrimitives.ReadUInt32LittleEndian(payload[2..]);
         byte flags = payload[6];
-        byte[] fragment = payload[DATA_HEADER_SIZE..].ToArray();
+        ReadOnlySpan<byte> fragment = payload[DATA_HEADER_SIZE..];
 
         SenderState state = GetSenderState(sender);
 
-        // A packet sent again after its stream ended, its acknowledgement having been lost
-        if (state.FinishedEpochs.TryGetValue(packetEpoch, out uint finalSequence))
+        // A packet of an epoch we are done with: one sent again after its acknowledgement was lost,
+        // or one from a sender who doesn't know yet that we stopped waiting for the epoch's packets.
+        if (state.FinishedEpochs.Contains(packetEpoch))
         {
-            SendAck(sender, packetEpoch, finalSequence);
+            SendAck(sender, packetEpoch, EPOCH_CLOSED);
+
+            // The sender sends the packet again if this answer is lost.
+            if (packetEpoch == state.AbandonedEpoch)
+                state.AnnounceAbandoned = false;
+
             return;
         }
 
         if (!state.Streams.TryGetValue(packetEpoch, out IncomingStream? stream))
         {
-            if (state.Streams.Count >= MAX_HELD_PER_SENDER)
+            if (state.Streams.Count >= MAX_STREAMS_PER_SENDER)
                 return;
 
             stream = new IncomingStream();
             state.Streams.Add(packetEpoch, stream);
         }
 
-        if (!stream.Ended && sequence > stream.NextSequence)
+        // With no room for another complete message the packet is left for the sender to send again.
+        if (!stream.Ended && stream.Complete.Count < MAX_HELD_MESSAGES)
         {
-            if (stream.OutOfOrder.Count < MAX_HELD_PER_SENDER)
-                stream.OutOfOrder[sequence] = (flags, fragment);
-        }
-        else if (!stream.Ended && sequence == stream.NextSequence)
-        {
-            Accept(stream, flags, fragment);
-
-            while (!stream.Ended && stream.OutOfOrder.TryGetValue(stream.NextSequence, out var next))
+            if (sequence == stream.NextSequence)
             {
-                stream.OutOfOrder.Remove(stream.NextSequence);
-                Accept(stream, next.Flags, next.Fragment);
+                Accept(stream, flags, fragment.ToArray());
+
+                while (!stream.Ended && stream.Complete.Count < MAX_HELD_MESSAGES &&
+                    stream.OutOfOrder.TryGetValue(stream.NextSequence, out var next))
+                {
+                    stream.OutOfOrder.Remove(stream.NextSequence);
+                    Accept(stream, next.Flags, next.Fragment);
+                }
+            }
+            else if (sequence > stream.NextSequence && sequence - stream.NextSequence <= MAX_OUT_OF_ORDER_PACKETS)
+            {
+                stream.OutOfOrder[sequence] = (flags, fragment.ToArray());
             }
         }
 
@@ -321,14 +418,24 @@ public sealed class LobbyMessageRouter
             }
         }
 
-        endingStreams.RemoveAll(stream => stream.Unacknowledged.Count == 0 || !isReachable(stream.Peer));
+        endingStreams.RemoveAll(stream => stream.Unacknowledged.Count == 0);
 
         foreach (KeyValuePair<string, SenderState> entry in senders.ToList())
         {
             string sender = entry.Key;
             SenderState state = entry.Value;
+            bool reachable = isReachable(sender);
 
-            if (!state.UsesLinks || isReachable(sender))
+            // A sender whose link was only down for us still uses the epoch we stopped waiting
+            // for, and would learn that from the answer to its next packet, which we drop. Tell
+            // it once its link is back, until it shows that it knows.
+            if (state.AnnounceAbandoned && reachable && nowMs >= state.NextAnnounceMs)
+            {
+                SendAck(sender, state.AbandonedEpoch, EPOCH_CLOSED);
+                state.NextAnnounceMs = nowMs + ABANDONED_ANNOUNCE_INTERVAL_MS;
+            }
+
+            if (!state.UsesLinks || reachable)
             {
                 state.UnreachableSinceMs = -1;
                 continue;
@@ -340,8 +447,13 @@ public sealed class LobbyMessageRouter
                 continue;
             }
 
-            if (nowMs - state.UnreachableSinceMs >= LINK_DOWN_FALLBACK_MS)
-                SwitchToIrc(sender, state);
+            if (nowMs - state.UnreachableSinceMs < LINK_DOWN_FALLBACK_MS)
+                continue;
+
+            state.AbandonedEpoch = state.LinksEpoch;
+            state.AnnounceAbandoned = true;
+            state.NextAnnounceMs = nowMs;
+            SwitchToIrc(sender, state);
         }
     }
 
@@ -350,6 +462,7 @@ public sealed class LobbyMessageRouter
     {
         outgoingStreams.Remove(playerName);
         endingStreams.RemoveAll(stream => stream.Peer == playerName);
+        epochPeers.Remove(playerName);
         senders.Remove(playerName);
     }
 
@@ -357,6 +470,9 @@ public sealed class LobbyMessageRouter
     public void Reset()
     {
         UsesLinks = false;
+        epochStarted = false;
+        linksAllowedAtMs = 0;
+        epochPeers.Clear();
         outgoingStreams.Clear();
         endingStreams.Clear();
         senders.Clear();
@@ -380,11 +496,6 @@ public sealed class LobbyMessageRouter
         do
         {
             int end = Math.Min(bytes.Length, start + MAX_FRAGMENT_BYTES);
-
-            // Keep each UTF-8 character in one fragment: back off from a continuation byte.
-            while (end < bytes.Length && end > start + 1 && (bytes[end] & 0xC0) == 0x80)
-                end--;
-
             fragments.Add(bytes.AsSpan(start, end - start).ToArray());
             start = end;
         }
@@ -410,8 +521,15 @@ public sealed class LobbyMessageRouter
     {
         foreach (OutgoingStream stream in outgoingStreams.Values.Concat(endingStreams))
         {
-            if (stream.Peer == sender && stream.Epoch == ackEpoch)
-                stream.Unacknowledged.RemoveAll(packet => packet.Sequence < nextSequence);
+            if (stream.Peer != sender || stream.Epoch != ackEpoch)
+                continue;
+
+            stream.Unacknowledged.RemoveAll(packet => packet.Sequence < nextSequence);
+
+            // The peer stopped waiting for this epoch's packets and drops them: UpdateRoute moves
+            // this player's lobby messages back to IRC.
+            if (nextSequence == EPOCH_CLOSED)
+                stream.ClosedByPeer = true;
         }
     }
 
@@ -433,17 +551,24 @@ public sealed class LobbyMessageRouter
             return;
         }
 
-        stream.Partial.AddRange(fragment);
+        if (stream.Partial.Count + fragment.Length > MAX_MESSAGE_BYTES)
+            stream.Oversized = true;
+
+        if (stream.Oversized)
+            stream.Partial.Clear();
+        else
+            stream.Partial.AddRange(fragment);
 
         if ((flags & FLAG_LAST_FRAGMENT) == 0)
             return;
 
         var kind = (flags & FLAG_CHAT) != 0 ? LobbyMessageKind.Chat : LobbyMessageKind.Command;
 
-        if (stream.Complete.Count < MAX_HELD_PER_SENDER)
+        if (!stream.Oversized)
             stream.Complete.Enqueue(new LobbyMessage(kind, Encoding.UTF8.GetString(stream.Partial.ToArray())));
 
         stream.Partial.Clear();
+        stream.Oversized = false;
     }
 
     private SenderState GetSenderState(string sender)
@@ -459,7 +584,7 @@ public sealed class LobbyMessageRouter
 
     private static void HoldIrcMessage(SenderState state, LobbyMessage message)
     {
-        if (state.HeldIrcMessages.Count < MAX_HELD_PER_SENDER)
+        if (state.HeldIrcMessages.Count < MAX_HELD_MESSAGES)
             state.HeldIrcMessages.Add(message);
     }
 
@@ -468,12 +593,16 @@ public sealed class LobbyMessageRouter
         state.UsesLinks = true;
         state.LinksEpoch = switchEpoch;
         state.UnreachableSinceMs = -1;
+        state.AnnounceAbandoned = false;
         state.FinishedEpochs.Remove(switchEpoch);
 
         // Streams of earlier epochs that never ended belong to link messages that never arrived.
         // A later epoch's packets can already be here if IRC is slow; keep those.
         foreach (ushort oldEpoch in state.Streams.Keys.Where(e => IsEarlierEpoch(e, switchEpoch)).ToList())
+        {
             state.Streams.Remove(oldEpoch);
+            MarkFinished(state, oldEpoch);
+        }
 
         Deliver(sender);
     }
@@ -484,19 +613,24 @@ public sealed class LobbyMessageRouter
     /// </summary>
     private void Deliver(string sender)
     {
-        while (senders.TryGetValue(sender, out SenderState? state) && state.UsesLinks &&
-            state.Streams.TryGetValue(state.LinksEpoch, out IncomingStream? stream))
+        while (senders.TryGetValue(sender, out SenderState? state) && state.UsesLinks)
         {
-            if (stream.Complete.Count > 0)
+            state.Streams.TryGetValue(state.LinksEpoch, out IncomingStream? stream);
+
+            if (stream != null && stream.Complete.Count > 0)
             {
                 MessageReceived?.Invoke(sender, stream.Complete.Dequeue());
                 continue;
             }
 
-            if (!stream.Ended)
-                return;
+            // The sender ends an epoch before it begins the next, so a later epoch that has ended
+            // means this one is over too: its switch message came late, after we joined.
+            ushort linksEpoch = state.LinksEpoch;
+            bool ended = stream != null && stream.Ended;
 
-            SwitchToIrc(sender, state);
+            if (ended || state.Streams.Any(entry => entry.Value.Ended && IsEarlierEpoch(linksEpoch, entry.Key)))
+                SwitchToIrc(sender, state);
+
             return;
         }
     }
@@ -517,12 +651,9 @@ public sealed class LobbyMessageRouter
                 MessageReceived?.Invoke(sender, stream.Complete.Dequeue());
 
             state.Streams.Remove(state.LinksEpoch);
-
-            if (state.FinishedEpochs.Count >= MAX_FINISHED_EPOCHS)
-                state.FinishedEpochs.Clear();
-
-            state.FinishedEpochs[state.LinksEpoch] = stream.NextSequence;
         }
+
+        MarkFinished(state, state.LinksEpoch);
 
         state.UsesLinks = false;
         state.UnreachableSinceMs = -1;
@@ -541,6 +672,17 @@ public sealed class LobbyMessageRouter
         }
     }
 
+    private static void MarkFinished(SenderState state, ushort finishedEpoch)
+    {
+        if (state.FinishedEpochs.Contains(finishedEpoch))
+            return;
+
+        if (state.FinishedEpochs.Count >= MAX_FINISHED_EPOCHS)
+            state.FinishedEpochs.RemoveAt(0);
+
+        state.FinishedEpochs.Add(finishedEpoch);
+    }
+
     private sealed class OutgoingStream(string peer, ushort epoch)
     {
         public string Peer { get; } = peer;
@@ -550,6 +692,9 @@ public sealed class LobbyMessageRouter
         public uint NextSequence { get; set; }
 
         public List<OutgoingPacket> Unacknowledged { get; } = new();
+
+        /// <summary>Whether the peer answered that it is done with the epoch.</summary>
+        public bool ClosedByPeer { get; set; }
     }
 
     private sealed class OutgoingPacket(uint sequence, byte[] bytes, long nextSendMs, long retryMs)
@@ -573,6 +718,9 @@ public sealed class LobbyMessageRouter
 
         public List<byte> Partial { get; } = new();
 
+        /// <summary>Whether the message being put together is over <see cref="MAX_MESSAGE_BYTES"/> and dropped.</summary>
+        public bool Oversized { get; set; }
+
         public Queue<LobbyMessage> Complete { get; } = new();
     }
 
@@ -584,10 +732,18 @@ public sealed class LobbyMessageRouter
 
         public long UnreachableSinceMs { get; set; } = -1;
 
+        /// <summary>The epoch we stopped waiting for because the sender's link was down.</summary>
+        public ushort AbandonedEpoch { get; set; }
+
+        /// <summary>Whether the sender may not know yet that we are done with <see cref="AbandonedEpoch"/>.</summary>
+        public bool AnnounceAbandoned { get; set; }
+
+        public long NextAnnounceMs { get; set; }
+
         public Dictionary<ushort, IncomingStream> Streams { get; } = new();
 
-        /// <summary>The epochs whose streams have ended, with the sequence number after their last packet.</summary>
-        public Dictionary<ushort, uint> FinishedEpochs { get; } = new();
+        /// <summary>The latest epochs we are done with, oldest first.</summary>
+        public List<ushort> FinishedEpochs { get; } = new();
 
         public List<LobbyMessage> HeldIrcMessages { get; } = new();
     }

@@ -1831,8 +1831,16 @@ public sealed class V3PairLink
             }
             else if ((packetType is TunnelPacketType.LobbyData or TunnelPacketType.LobbyAck) && _state == LinkState.Connected)
             {
+                // As with a heartbeat: a lobby packet without this session is left over from an
+                // earlier attempt, or not from the player at all.
+                if (payload.Length < LOBBY_SESSION_SIZE ||
+                    System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(payload.Span) != _session)
+                {
+                    return;
+                }
+
                 path.CountReceived(now);
-                lobbyPayload = payload.ToArray();
+                lobbyPayload = payload[LOBBY_SESSION_SIZE..].ToArray();
             }
         }
 
@@ -1841,6 +1849,9 @@ public sealed class V3PairLink
 
         DispatchEvents();
     }
+
+    /// <summary>The size of the session number that a game lobby packet starts with.</summary>
+    private const int LOBBY_SESSION_SIZE = sizeof(uint);
 
     /// <summary>
     /// Sends a game lobby packet to the peer on the pair's current path. Returns false if the pair
@@ -1853,9 +1864,15 @@ public sealed class V3PairLink
             if (_state != LinkState.Connected || _primary == null)
                 return false;
 
+            // The session goes first: only the two of us know it, so the peer can tell the packet
+            // is ours.
+            byte[] packet = new byte[LOBBY_SESSION_SIZE + payload.Length];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(packet, _session);
+            payload.CopyTo(packet, LOBBY_SESSION_SIZE);
+
             // Counted like heartbeats and filler, which the peer's loss figures expect
             _primary.CountSent();
-            _tunnelHandler.SendPacket(_primary.Tunnel, Local.Id, Remote.Id, packetType, payload);
+            _tunnelHandler.SendPacket(_primary.Tunnel, Local.Id, Remote.Id, packetType, packet);
             return true;
         }
     }
