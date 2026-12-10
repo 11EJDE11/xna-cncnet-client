@@ -8,6 +8,7 @@ using System.Text;
 using ClientCore;
 using ClientCore.Extensions;
 using ClientCore.Launch;
+using ClientCore.Online;
 
 using ClientGUI;
 
@@ -109,6 +110,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 new StringCommandHandler("GSETTINGS", ApplyGameLobbySettings)
             };
 
+            lobbyMessageRouter = new LobbyMessageRouter(new LobbyLinkTransport(this));
+            lobbyMessageRouter.MessageReceived += HandleLobbyMessage;
+            lobbyMessageRouter.LinkLost += LobbyMessageRouter_LinkLost;
+
             MapSharer.MapDownloadFailed += MapSharer_MapDownloadFailed;
             MapSharer.MapDownloadComplete += MapSharer_MapDownloadComplete;
             MapSharer.MapUploadFailed += MapSharer_MapUploadFailed;
@@ -156,6 +161,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         private string hostName;
 
         private CommandHandlerBase[] ctcpCommandHandlers;
+
+        /// <summary>Carries the lobby messages over the players' V3 links while every player can be reached that way.</summary>
+        private readonly LobbyMessageRouter lobbyMessageRouter;
+
+        private long nextLobbyRouteUpdateMs;
 
         private IRCColor chatColor;
 
@@ -479,7 +489,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             }
             else
             {
-                channel.SendCTCPMessage("FHSH " + gameFilesHash, QueuedMessageType.SYSTEM_MESSAGE, 10);
+                SendLobbyMessage("FHSH " + gameFilesHash, QueuedMessageType.SYSTEM_MESSAGE, 10);
             }
 
             TopBar.AddPrimarySwitchable(this);
@@ -495,7 +505,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (tunnelHandler.CurrentTunnel == null || _tunnelMode == TunnelMode.V3Dynamic)
                 return;
 
-            channel.SendCTCPMessage("TNLPNG " + tunnelHandler.CurrentTunnel.Ping.Milliseconds, QueuedMessageType.SYSTEM_MESSAGE, 10);
+            SendLobbyMessage("TNLPNG " + tunnelHandler.CurrentTunnel.Ping.Milliseconds, QueuedMessageType.SYSTEM_MESSAGE, 10);
 
             PlayerInfo pInfo = Players.Find(p => p.Name.Equals(ProgramConstants.PLAYERNAME));
             if (pInfo != null)
@@ -807,7 +817,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             sb.Append(";");
             sb.Append(Convert.ToInt32(isCustomPassword));
 
-            channel.SendCTCPMessage(sb.ToString(), QueuedMessageType.GAME_SETTINGS_MESSAGE, 11);
+            SendLobbyMessage(sb.ToString(), QueuedMessageType.GAME_SETTINGS_MESSAGE, 11);
         }
 
         private void ApplyGameLobbySettings(string sender, string message)
@@ -877,6 +887,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             base.Clear();
 
             _negotiator.ClearAll();
+            lobbyMessageRouter.Reset();
             _allNegotiationsCompleteMessageShown = false;
             tunnelErrorMode = false;
 
@@ -1029,6 +1040,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (index > -1)
             {
                 _negotiator.RemovePlayer(e.UserName);
+                lobbyMessageRouter.RemovePlayer(e.UserName);
                 Players.RemoveAt(index);
                 CopyPlayerDataToUI();
                 UpdateDiscordPresence();
@@ -1114,6 +1126,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 return;
 
             _negotiator.RemovePlayer(playerName);
+            lobbyMessageRouter.RemovePlayer(playerName);
 
             Players.Remove(pInfo);
             CopyPlayerDataToUI();
@@ -1161,32 +1174,74 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             Logger.Log("CnCNetGameLobby_CTCPReceived");
 
+            var message = new LobbyMessage(LobbyMessageKind.Command, e.Message);
+
+            // The router holds a message from a player whose lobby messages go over the links until
+            // their link messages sent before it are handled, and takes their switch messages.
+            if (!lobbyMessageRouter.OnIrcMessage(e.UserName, message, IsCarriedOverLinks(e.Message)))
+                return;
+
+            HandleLobbyMessage(e.UserName, message);
+        }
+
+        /// <summary>Handles a lobby message from a player, whether it came over IRC or a link.</summary>
+        private void HandleLobbyMessage(string sender, LobbyMessage message)
+        {
+            if (message.Kind == LobbyMessageKind.Chat)
+            {
+                ShowChatMessage(message is IrcChatMessage ircMessage
+                    ? ircMessage.ChatMessage
+                    : connectionManager.CreateChatMessage(channel, sender, channel.Users.Find(sender)?.IRCUser.Ident, message.Text));
+
+                return;
+            }
+
             foreach (CommandHandlerBase cmdHandler in ctcpCommandHandlers)
             {
-                if (cmdHandler.Handle(e.UserName, e.Message))
+                if (cmdHandler.Handle(sender, message.Text))
                 {
                     UpdateDiscordPresence();
                     return;
                 }
             }
 
-            Logger.Log("Unhandled CTCP command: " + e.Message + " from " + e.UserName);
+            Logger.Log("Unhandled CTCP command: " + message.Text + " from " + sender);
         }
 
         private void Channel_MessageAdded(object sender, IRCMessageEventArgs e)
         {
-            if (cncnetUserData.IsIgnored(e.Message.SenderIdent))
+            string senderName = e.Message.SenderName;
+
+            // Another player's chat keeps its place among their lobby messages, like their commands.
+            if (senderName != null && senderName != ProgramConstants.PLAYERNAME &&
+                !lobbyMessageRouter.OnIrcMessage(senderName, new IrcChatMessage(e.Message), carriedOverLinks: true))
+            {
+                return;
+            }
+
+            ShowChatMessage(e.Message);
+        }
+
+        private void ShowChatMessage(ChatMessage chatMessage)
+        {
+            if (cncnetUserData.IsIgnored(chatMessage.SenderIdent))
             {
                 lbChatMessages.AddMessage(new ChatMessage(Color.Silver,
-                    string.Format("Message blocked from {0}".L10N("Client:Main:MessageBlockedFromPlayer"), e.Message.SenderName)));
+                    string.Format("Message blocked from {0}".L10N("Client:Main:MessageBlockedFromPlayer"), chatMessage.SenderName)));
             }
             else
             {
-                lbChatMessages.AddMessage(e.Message);
+                lbChatMessages.AddMessage(chatMessage);
 
-                if (e.Message.SenderName != null)
+                if (chatMessage.SenderName != null)
                     sndMessageSound.Play();
             }
+        }
+
+        /// <summary>A chat message that arrived over IRC, kept whole while the lobby message router holds it.</summary>
+        private sealed class IrcChatMessage(ChatMessage chatMessage) : LobbyMessage(LobbyMessageKind.Chat, chatMessage.Message)
+        {
+            public ChatMessage ChatMessage { get; } = chatMessage;
         }
 
         /// <summary>
@@ -1302,13 +1357,13 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 sb.Append(tunnelHandler.CurrentTunnel.Address + ":");
                 sb.Append(playerPorts[pId]);
             }
-            channel.SendCTCPMessage(sb.ToString(), QueuedMessageType.SYSTEM_MESSAGE, 10);
+            SendLobbyMessage(sb.ToString(), QueuedMessageType.SYSTEM_MESSAGE, 10);
         }
 
         private void SendStartV3ToPlayers()
         {
             //STARTV3 345353;1234567891;Player1;[tunnelIP]:[tunnelPort];9876543210;Player2;[tunnelIP]:[tunnelPort]
-            channel.SendCTCPMessage($"STARTV3 {UniqueGameID};{_negotiator.GenerateV3StartPayload()}", QueuedMessageType.SYSTEM_MESSAGE, 10);
+            SendLobbyMessage($"STARTV3 {UniqueGameID};{_negotiator.GenerateV3StartPayload()}", QueuedMessageType.SYSTEM_MESSAGE, 10);
         }
 
         private void ShowFailedNegotiations()
@@ -1379,6 +1434,116 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         void IV3NegotiationHost.OnNegotiationsRestarted() => _allNegotiationsCompleteMessageShown = false;
 
+        void IV3NegotiationHost.OnLobbyPacketReceived(string playerName, TunnelPacketType packetType, byte[] payload)
+        {
+            var kind = packetType == TunnelPacketType.LobbyData ? LobbyPacketKind.Data : LobbyPacketKind.Ack;
+            lobbyMessageRouter.OnPacket(playerName, kind, payload, V3Clock.NowMs);
+        }
+
+        /// <summary>
+        /// Sends a lobby message to the other players: over their V3 links while every player can be
+        /// reached that way, otherwise to the channel over IRC.
+        /// </summary>
+        private void SendLobbyMessage(string message, QueuedMessageType messageType, int priority, bool replace = false)
+        {
+            if (!TrySendOverLinks(new LobbyMessage(LobbyMessageKind.Command, message)))
+                channel.SendCTCPMessage(message, messageType, priority, replace);
+        }
+
+        /// <summary>
+        /// Sends a lobby message to the other players over their V3 links, if every player can be reached
+        /// that way. Returns false if not; send it over IRC then.
+        /// </summary>
+        private bool TrySendOverLinks(LobbyMessage message)
+        {
+            long now = V3Clock.NowMs;
+
+            // A player who has just joined has no link yet: they must get this message over IRC.
+            UpdateLobbyMessageRoute(now);
+
+            return lobbyMessageRouter.TrySend(message, now);
+        }
+
+        /// <summary>The lobby messages that always go over IRC, because they set up the links.</summary>
+        private static readonly string[] ircOnlyCommands =
+        [
+            TunnelNegotiationCommands.ChangeTunnelServer,
+            TunnelNegotiationCommands.NegotiationReport,
+            TunnelNegotiationCommands.RenegotiateAll,
+            TunnelTableExchange.IRC_COMMAND
+        ];
+
+        private static bool IsCarriedOverLinks(string message)
+            => !ircOnlyCommands.Any(command => message == command || message.StartsWith(command + " ", StringComparison.Ordinal));
+
+        /// <summary>
+        /// A player's link went down while this player's lobby messages went over the links, so what
+        /// was sent to them over it may not have arrived. The host sends the lobby's state again.
+        /// </summary>
+        private void LobbyMessageRouter_LinkLost()
+        {
+            if (!IsHost || channel == null)
+                return;
+
+            BroadcastPlayerOptions();
+            BroadcastPlayerExtraOptions();
+            BroadcastGameOptions();
+        }
+
+        public override void Update(GameTime gameTime)
+        {
+            base.Update(gameTime);
+
+            TickLobbyMessageRoute();
+        }
+
+        /// <summary>
+        /// Every <see cref="LOBBY_ROUTE_UPDATE_INTERVAL_MS"/>: moves this player's lobby messages to the
+        /// links or back to IRC as the players' links require, and sends unacknowledged link messages again.
+        /// </summary>
+        private void TickLobbyMessageRoute()
+        {
+            if (channel == null)
+                return;
+
+            long now = V3Clock.NowMs;
+
+            if (now < nextLobbyRouteUpdateMs)
+                return;
+
+            nextLobbyRouteUpdateMs = now + LOBBY_ROUTE_UPDATE_INTERVAL_MS;
+
+            UpdateLobbyMessageRoute(now);
+            lobbyMessageRouter.Tick(now, _negotiator.IsLobbyLinkReady);
+        }
+
+        /// <summary>Moves this player's lobby messages to the links or back to IRC as the current players' links require.</summary>
+        private void UpdateLobbyMessageRoute(long now)
+        {
+            List<string> otherPlayers = Players.Where(p => p.Name != ProgramConstants.PLAYERNAME).Select(p => p.Name).ToList();
+            lobbyMessageRouter.UpdateRoute(otherPlayers, _negotiator.IsLobbyLinkReady, now);
+        }
+
+        /// <summary>How often the lobby message route and retransmissions are checked.</summary>
+        private const long LOBBY_ROUTE_UPDATE_INTERVAL_MS = 100;
+
+        /// <summary>
+        /// Sends the lobby message router's packets over the players' V3 links, and its switch
+        /// messages to the channel.
+        /// </summary>
+        private sealed class LobbyLinkTransport(CnCNetGameLobby lobby) : ILobbyLinkTransport
+        {
+            /// <summary>Below every lobby message's priority, so a switch message goes after the ones already queued.</summary>
+            private const int SWITCH_MESSAGE_PRIORITY = -1;
+
+            public bool SendPacket(string playerName, LobbyPacketKind kind, byte[] payload)
+                => lobby._negotiator.SendLobbyPacket(playerName,
+                    kind == LobbyPacketKind.Data ? TunnelPacketType.LobbyData : TunnelPacketType.LobbyAck, payload);
+
+            public void SendIrcMessage(string message)
+                => lobby.channel?.SendCTCPMessage(message, QueuedMessageType.SYSTEM_MESSAGE, SWITCH_MESSAGE_PRIORITY);
+        }
+
         void IV3NegotiationHost.OnPairPingUpdated(PlayerInfo player, int ping)
         {
             RefreshV3PlayerPing(player, ping);
@@ -1409,7 +1574,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             int intValue = BinaryPrimitives.ReadInt32LittleEndian(value);
 
-            channel.SendCTCPMessage(
+            SendLobbyMessage(
                 string.Format("OR {0}", intValue),
                 QueuedMessageType.GAME_SETTINGS_MESSAGE, 6);
         }
@@ -1422,7 +1587,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                     "you will be unable to participate in the match.").L10N("Client:Main:HostMustReplaceMap"));
 
                 if (chkAutoReady.Checked)
-                    channel.SendCTCPMessage("R 0", QueuedMessageType.GAME_PLAYERS_READY_STATUS_MESSAGE, 5);
+                    SendLobbyMessage("R 0", QueuedMessageType.GAME_PLAYERS_READY_STATUS_MESSAGE, 5);
 
                 return;
             }
@@ -1438,7 +1603,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             else if (!pInfo.Ready)
                 readyState = 1;
 
-            channel.SendCTCPMessage($"R {readyState}", QueuedMessageType.GAME_PLAYERS_READY_STATUS_MESSAGE, 5);
+            SendLobbyMessage($"R {readyState}", QueuedMessageType.GAME_PLAYERS_READY_STATUS_MESSAGE, 5);
         }
 
         protected override void AddNotice(string message, Color color) => channel.AddMessage(new ChatMessage(color, message));
@@ -1577,7 +1742,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 }
             }
 
-            channel.SendCTCPMessage(sb.ToString(), QueuedMessageType.GAME_PLAYERS_MESSAGE, 11);
+            SendLobbyMessage(sb.ToString(), QueuedMessageType.GAME_PLAYERS_MESSAGE, 11);
         }
 
         protected override void PlayerExtraOptions_OptionsChanged(object sender, EventArgs e)
@@ -1593,7 +1758,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             var playerExtraOptions = GetPlayerExtraOptions();
 
-            channel.SendCTCPMessage(playerExtraOptions.ToCncnetMessage(), QueuedMessageType.GAME_PLAYERS_EXTRA_MESSAGE, 11, true);
+            SendLobbyMessage(playerExtraOptions.ToCncnetMessage(), QueuedMessageType.GAME_PLAYERS_EXTRA_MESSAGE, 11, true);
         }
 
         /// <summary>
@@ -1950,6 +2115,12 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (!IsHost)
                 return;
 
+            BroadcastGameOptions();
+        }
+
+        /// <summary>Sends the game options to the other players.</summary>
+        private void BroadcastGameOptions()
+        {
             bool[] optionValues = new bool[CheckBoxes.Count];
             for (int i = 0; i < CheckBoxes.Count; i++)
                 optionValues[i] = CheckBoxes[i].Checked;
@@ -1987,7 +2158,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             sb.Append((int)_tunnelMode);
             sb.Append(ddDifficulty?.SelectedIndex ?? -1);
 
-            channel.SendCTCPMessage(sb.ToString(), QueuedMessageType.GAME_SETTINGS_MESSAGE, 11);
+            SendLobbyMessage(sb.ToString(), QueuedMessageType.GAME_SETTINGS_MESSAGE, 11);
         }
 
         /// <summary>
@@ -2240,7 +2411,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 AddNotice("The game host has selected a map that doesn't exist on your installation.".L10N("Client:Main:MapNotExist") + " " +
                     ("Because you've disabled map sharing, it cannot be transferred. The game host needs " +
                     "to change the map or you will be unable to participate in the match.").L10N("Client:Main:MapSharingDisabledNotice"));
-                channel.SendCTCPMessage(MAP_SHARING_DISABLED_MESSAGE, QueuedMessageType.SYSTEM_MESSAGE, 9);
+                SendLobbyMessage(MAP_SHARING_DISABLED_MESSAGE, QueuedMessageType.SYSTEM_MESSAGE, 9);
             }
         }
 
@@ -2249,7 +2420,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             AddNotice(("The game host has selected an official map that doesn't exist on your installation. " +
                 "This could mean that the game host has modified game files, or is running a different game version. " +
                 "They need to change the map or you will be unable to participate in the match.").L10N("Client:Main:OfficialMapNotExist"));
-            channel.SendCTCPMessage(MAP_SHARING_FAIL_MESSAGE + " " + sha1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+            SendLobbyMessage(MAP_SHARING_FAIL_MESSAGE + " " + sha1, QueuedMessageType.SYSTEM_MESSAGE, 9);
         }
 
         private void MapSharingConfirmationPanel_MapDownloadConfirmed(object sender, EventArgs e)
@@ -2296,7 +2467,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             tunnelHandler.StopGameBridge();
 
-            channel.SendCTCPMessage("RETURN", QueuedMessageType.SYSTEM_MESSAGE, 20);
+            SendLobbyMessage("RETURN", QueuedMessageType.SYSTEM_MESSAGE, 20);
             ReturnNotification(ProgramConstants.PLAYERNAME);
 
             if (IsHost)
@@ -2480,7 +2651,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (gameFilesHash != fhc.GetCompleteHash())
             {
                 Logger.Log("Game files modified during client session!");
-                channel.SendCTCPMessage(CHEAT_DETECTED_MESSAGE, QueuedMessageType.INSTANT_MESSAGE, 0);
+                SendLobbyMessage(CHEAT_DETECTED_MESSAGE, QueuedMessageType.INSTANT_MESSAGE, 0);
                 HandleCheatDetectedMessage(ProgramConstants.PLAYERNAME);
             }
 
@@ -2502,7 +2673,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 }
             }
 
-            channel.SendCTCPMessage("STRTD", QueuedMessageType.SYSTEM_MESSAGE, 20);
+            SendLobbyMessage("STRTD", QueuedMessageType.SYSTEM_MESSAGE, 20);
 
             base.StartGame();
         }
@@ -2533,7 +2704,16 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 Port = localPlayer.Port,
             };
         }
-        protected override void SendChatMessage(string message) => channel.SendChatMessage(message, chatColor);
+        protected override void SendChatMessage(string message)
+        {
+            if (!TrySendOverLinks(new LobbyMessage(LobbyMessageKind.Chat, Channel.FormatChatMessage(message, chatColor))))
+            {
+                channel.SendChatMessage(message, chatColor);
+                return;
+            }
+
+            channel.AddMessage(new ChatMessage(ProgramConstants.PLAYERNAME, chatColor.XnaColor, DateTime.Now, message));
+        }
 
         #region Notifications
 
@@ -2562,7 +2742,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             TopBar.SwitchToPrimary();
 
             if (IsHost)
-                channel.SendCTCPMessage("GETREADY", QueuedMessageType.GAME_GET_READY_MESSAGE, 0);
+                SendLobbyMessage("GETREADY", QueuedMessageType.GAME_GET_READY_MESSAGE, 0);
         }
 
         protected override void AISpectatorsNotification()
@@ -2570,7 +2750,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             base.AISpectatorsNotification();
 
             if (IsHost)
-                channel.SendCTCPMessage("AISPECS", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
+                SendLobbyMessage("AISPECS", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
         }
 
         protected override void InsufficientPlayersNotification()
@@ -2578,7 +2758,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             base.InsufficientPlayersNotification();
 
             if (IsHost)
-                channel.SendCTCPMessage("INSFSPLRS", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
+                SendLobbyMessage("INSFSPLRS", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
         }
 
         protected override void TooManyPlayersNotification()
@@ -2586,7 +2766,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             base.TooManyPlayersNotification();
 
             if (IsHost)
-                channel.SendCTCPMessage("TMPLRS", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
+                SendLobbyMessage("TMPLRS", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
         }
 
         protected override void SharedColorsNotification()
@@ -2594,7 +2774,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             base.SharedColorsNotification();
 
             if (IsHost)
-                channel.SendCTCPMessage("CLRS", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
+                SendLobbyMessage("CLRS", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
         }
 
         protected override void SharedStartingLocationNotification()
@@ -2602,7 +2782,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             base.SharedStartingLocationNotification();
 
             if (IsHost)
-                channel.SendCTCPMessage("SLOC", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
+                SendLobbyMessage("SLOC", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
         }
 
         protected override void LockGameNotification()
@@ -2610,7 +2790,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             base.LockGameNotification();
 
             if (IsHost)
-                channel.SendCTCPMessage("LCKGME", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
+                SendLobbyMessage("LCKGME", QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
         }
 
         protected override void NotVerifiedNotification(int playerIndex)
@@ -2618,7 +2798,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             base.NotVerifiedNotification(playerIndex);
 
             if (IsHost)
-                channel.SendCTCPMessage("NVRFY " + playerIndex, QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
+                SendLobbyMessage("NVRFY " + playerIndex, QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
         }
 
         protected override void StillInGameNotification(int playerIndex)
@@ -2626,7 +2806,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             base.StillInGameNotification(playerIndex);
 
             if (IsHost)
-                channel.SendCTCPMessage("INGM " + playerIndex, QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
+                SendLobbyMessage("INGM " + playerIndex, QueuedMessageType.GAME_NOTIFICATION_MESSAGE, 0);
         }
 
         private void GameStartedNotification(string sender)
@@ -2678,7 +2858,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             if (filesHash != gameFilesHash)
             {
-                channel.SendCTCPMessage("MM " + sender, QueuedMessageType.GAME_CHEATER_MESSAGE, 10);
+                SendLobbyMessage("MM " + sender, QueuedMessageType.GAME_CHEATER_MESSAGE, 10);
                 CheaterNotification(ProgramConstants.PLAYERNAME, sender);
             }
         }
@@ -2694,7 +2874,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         protected override void BroadcastDiceRoll(int dieSides, int[] results)
         {
             string resultString = string.Join(",", results);
-            channel.SendCTCPMessage($"{DICE_ROLL_MESSAGE} {dieSides},{resultString}", QueuedMessageType.CHAT_MESSAGE, 0);
+            SendLobbyMessage($"{DICE_ROLL_MESSAGE} {dieSides},{resultString}", QueuedMessageType.CHAT_MESSAGE, 0);
             PrintDiceRollResult(ProgramConstants.PLAYERNAME, dieSides, results);
         }
 
@@ -2873,7 +3053,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 AddNotice("Download of the custom map failed. The host needs to change the map or you will be unable to participate in this match.".L10N("Client:Main:DownloadCustomMapFailed"));
                 mapSharingConfirmationPanel.SetFailedStatus();
 
-                channel.SendCTCPMessage(MAP_SHARING_FAIL_MESSAGE + " " + e.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+                SendLobbyMessage(MAP_SHARING_FAIL_MESSAGE + " " + e.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
                 return;
             }
             else if (chatCommandDownloadedMaps.Contains(e.SHA1))
@@ -2887,7 +3067,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             AddNotice("Requesting the game host to upload the map to the CnCNet map database.".L10N("Client:Main:RequestHostUploadMapToDB"));
 
-            channel.SendCTCPMessage(MAP_SHARING_UPLOAD_REQUEST + " " + e.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+            SendLobbyMessage(MAP_SHARING_UPLOAD_REQUEST + " " + e.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
         }
 
         private void MapSharer_MapDownloadComplete(object sender, SHA1EventArgs e) =>
@@ -2960,7 +3140,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (map == Map)
             {
                 AddNotice("You need to change the map or some players won't be able to participate in this match.".L10N("Client:Main:YouMustReplaceMap"));
-                channel.SendCTCPMessage(MAP_SHARING_FAIL_MESSAGE + " " + map.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+                SendLobbyMessage(MAP_SHARING_FAIL_MESSAGE + " " + map.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
             }
         }
 
@@ -2972,7 +3152,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             AddNotice(string.Format("Uploading map {0} to the CnCNet map database complete.".L10N("Client:Main:UpdateMapToDBSuccess"), e.Map.Name));
             if (e.Map == Map)
             {
-                channel.SendCTCPMessage(MAP_SHARING_DOWNLOAD_REQUEST + " " + Map.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+                SendLobbyMessage(MAP_SHARING_DOWNLOAD_REQUEST + " " + Map.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
             }
         }
 
@@ -2990,7 +3170,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 Logger.Log("HandleMapUploadRequest: Map " + mapSHA1 + " is already uploaded, sending download notification.");
 
                 if (Map != null && Map.SHA1 == mapSHA1)
-                    channel.SendCTCPMessage(MAP_SHARING_DOWNLOAD_REQUEST + " " + mapSHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+                    SendLobbyMessage(MAP_SHARING_DOWNLOAD_REQUEST + " " + mapSHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
 
                 return;
             }

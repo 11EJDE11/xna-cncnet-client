@@ -274,11 +274,13 @@ namespace DTAClient.Online
         {
             AddMessage(new ChatMessage(ProgramConstants.PLAYERNAME, color.XnaColor, DateTime.Now, message));
 
-            string colorString = ((char)03).ToString() + color.IrcColorId.ToString("D2");
-
             connection.QueueMessage(QueuedMessageType.CHAT_MESSAGE, 0,
-                "PRIVMSG " + ChannelName + " :" + colorString + message);
+                "PRIVMSG " + ChannelName + " :" + FormatChatMessage(message, color));
         }
+
+        /// <summary>Gives a chat message the IRC formatting it is sent with.</summary>
+        public static string FormatChatMessage(string message, IRCColor color)
+            => ((char)03).ToString() + color.IrcColorId.ToString("D2") + message;
 
         /// <param name="message"></param>
         /// <param name="qmType"></param>

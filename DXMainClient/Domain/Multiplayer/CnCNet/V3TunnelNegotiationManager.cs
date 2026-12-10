@@ -75,6 +75,27 @@ public class V3TunnelNegotiationManager
 
     public V3PlayerInfo? FindPlayer(string name) => _v3PlayerInfos.FirstOrDefault(p => p.Name == name);
 
+    /// <summary>How long a link may go without traffic both ways before it stops carrying lobby messages.</summary>
+    private const long LOBBY_LINK_MAX_SILENCE_MS = 4000;
+
+    /// <summary>
+    /// Whether a player's link can carry game lobby messages: dynamic tunnels are in use, the link
+    /// is connected and has carried traffic both ways recently.
+    /// </summary>
+    public bool IsLobbyLinkReady(string playerName)
+    {
+        if (host.TunnelMode != TunnelMode.V3Dynamic)
+            return false;
+
+        V3PairLink? link = FindPlayer(playerName)?.Link;
+
+        return link != null && link.IsLive(LOBBY_LINK_MAX_SILENCE_MS);
+    }
+
+    /// <summary>Sends a game lobby packet to a player over their link. Returns false if it can't be sent now.</summary>
+    public bool SendLobbyPacket(string playerName, TunnelPacketType packetType, byte[] payload)
+        => FindPlayer(playerName)?.Link?.SendLobbyPacket(packetType, payload) ?? false;
+
     /// <summary>
     /// Derives a deterministic player ID that all clients can compute without communicating.
     /// </summary>
@@ -187,6 +208,7 @@ public class V3TunnelNegotiationManager
         link.StatusChanged += (l, change) => PostLinkEvent(() => HandleLinkStatus(l, change));
         link.PathChanged += (l, change) => PostLinkEvent(() => HandleLinkPathChanged(l, change));
         link.PingUpdated += (l, ping) => PostLinkEvent(() => HandleLinkPing(l, ping));
+        link.LobbyPacketReceived += (l, type, payload) => PostLinkEvent(() => HandleLobbyPacket(l, type, payload));
 
         player.Link = link;
 
@@ -361,6 +383,16 @@ public class V3TunnelNegotiationManager
             host.OnPairPingUpdated(playerInfo, link.PingMs);
 
         host.OnNegotiationStateChanged();
+    }
+
+    private void HandleLobbyPacket(V3PairLink link, TunnelPacketType packetType, byte[] payload)
+    {
+        // Only from the player's current link: a replaced link's packets may still be queued
+        var v3Player = link.Remote;
+        if (v3Player.Link != link || !_v3PlayerInfos.Contains(v3Player))
+            return;
+
+        host.OnLobbyPacketReceived(v3Player.Name, packetType, payload);
     }
 
     private void HandleLinkPing(V3PairLink link, int rttMs)

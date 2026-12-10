@@ -956,6 +956,11 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             // The loading lobby has no per-player ping display to refresh.
         }
 
+        void IV3NegotiationHost.OnLobbyPacketReceived(string playerName, TunnelPacketType packetType, byte[] payload)
+        {
+            // The loading lobby sends its messages over IRC, so no player sends it lobby packets.
+        }
+
         private void SendStartV3ToPlayers()
             => channel.SendCTCPMessage($"{START_GAME_V3_CTCP_COMMAND} {_negotiator.GenerateV3StartPayload()}",
                 QueuedMessageType.SYSTEM_MESSAGE, 9);

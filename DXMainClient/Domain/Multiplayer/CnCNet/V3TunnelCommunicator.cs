@@ -54,7 +54,12 @@ public enum TunnelPacketType : byte
 
     // Padding sent at game packet rate during a lobby load probe. Counted towards a path's
     // loss figures and otherwise ignored.
-    Filler = 0x12
+    Filler = 0x12,
+
+    // Game lobby messages carried over a pair's current path instead of IRC, and their
+    // acknowledgements. See ClientCore.Online.LobbyMessageRouter for the payloads.
+    LobbyData = 0x13,
+    LobbyAck = 0x14
 }
 
 /// <summary>
