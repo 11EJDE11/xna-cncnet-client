@@ -270,20 +270,19 @@ namespace DTAClient.Online
             MessageAdded?.Invoke(this, new IRCMessageEventArgs(message));
         }
 
-        /// <param name="message">The chat message.</param>
-        /// <param name="color">The color of the chat message.</param>
-        /// <param name="priority">The priority of the message in the send queue.</param>
-        /// <returns>The message as it was put in the send queue.</returns>
-        public QueuedMessage SendChatMessage(string message, IRCColor color, int priority = 0)
+        public void SendChatMessage(string message, IRCColor color)
         {
             AddMessage(new ChatMessage(ProgramConstants.PLAYERNAME, color.XnaColor, DateTime.Now, message));
 
-            return connection.QueueMessage(QueuedMessageType.CHAT_MESSAGE, priority,
+            connection.QueueMessage(QueuedMessageType.CHAT_MESSAGE, 0,
                 "PRIVMSG " + ChannelName + " :" + FormatChatMessage(message, color));
         }
 
         /// <summary>Whether a message of this channel is still waiting in the send queue.</summary>
         public bool IsMessageQueued(QueuedMessage qm) => connection.IsMessageQueued(qm);
+
+        /// <summary>Takes a message of this channel out of the send queue, if it is still waiting there.</summary>
+        public void RemoveQueuedMessage(QueuedMessage qm) => connection.RemoveQueuedMessage(qm);
 
         /// <summary>Gives a chat message the IRC formatting it is sent with.</summary>
         public static string FormatChatMessage(string message, IRCColor color)

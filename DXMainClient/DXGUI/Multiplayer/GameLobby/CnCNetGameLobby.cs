@@ -112,7 +112,6 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             lobbyMessageRouter = new LobbyMessageRouter(new LobbyLinkTransport(this));
             lobbyMessageRouter.MessageReceived += HandleLobbyMessage;
-            lobbyMessageRouter.LinkLost += LobbyMessageRouter_LinkLost;
 
             MapSharer.MapDownloadFailed += MapSharer_MapDownloadFailed;
             MapSharer.MapDownloadComplete += MapSharer_MapDownloadComplete;
@@ -162,17 +161,32 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private CommandHandlerBase[] ctcpCommandHandlers;
 
-        /// <summary>Carries the lobby messages over the players' V3 links while every player can be reached that way.</summary>
+        /// <summary>Numbers the lobby messages, and carries them over the players' V3 links.</summary>
         private readonly LobbyMessageRouter lobbyMessageRouter;
 
         private XNATimerControl lobbyRouteTimer;
 
         /// <summary>
-        /// The last message put in the IRC send queue that the lobby messages sent to the channel
-        /// after it must not be sent before: a switch message of the lobby message router, or a
-        /// lobby message that had to follow one.
+        /// Whether this player's lobby messages are numbered and sent by the lobby message router:
+        /// from the first one sent with dynamic tunnels until the player leaves the lobby.
         /// </summary>
-        private QueuedMessage lastOrderedIrcMessage;
+        private bool numbersLobbyMessages;
+
+        /// <summary>
+        /// The latest numbered lobby message queued for IRC with each replace key: a later one
+        /// with the same key takes its place in the IRC send queue.
+        /// </summary>
+        private readonly Dictionary<string, NumberedLobbyMessage> replaceableIrcMessages = new Dictionary<string, NumberedLobbyMessage>();
+
+        /// <summary>The host's latest player options message.</summary>
+        private string latestPlayerOptions;
+
+        /// <summary>
+        /// The players named in <see cref="latestPlayerOptions"/> who weren't in the channel yet.
+        /// Over a link, the options can arrive before the IRC server's word that a player joined;
+        /// they are applied again when such a player joins.
+        /// </summary>
+        private readonly HashSet<string> playersAwaitingJoin = new HashSet<string>();
 
         private IRCColor chatColor;
 
@@ -459,7 +473,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             }
         }
 
-        private void GameHostInactiveChecker_CloseEvent(object sender, EventArgs e) => LeaveGameLobby();
+        // Raised on a timer thread
+        private void GameHostInactiveChecker_CloseEvent(object sender, EventArgs e)
+            => WindowManager.AddCallback(new Action(LeaveGameLobby), null);
 
         public void StartInactiveCheck()
         {
@@ -908,7 +924,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             _negotiator.ClearAll();
             lobbyMessageRouter.Reset();
             lobbyRouteTimer.Enabled = false;
-            lastOrderedIrcMessage = null;
+            numbersLobbyMessages = false;
+            replaceableIrcMessages.Clear();
+            latestPlayerOptions = null;
+            playersAwaitingJoin.Clear();
             _allNegotiationsCompleteMessageShown = false;
             tunnelErrorMode = false;
 
@@ -1056,12 +1075,13 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 return;
             }
 
+            lobbyMessageRouter.RemovePlayer(e.UserName);
+
             int index = Players.FindIndex(p => p.Name == e.UserName);
 
             if (index > -1)
             {
                 _negotiator.RemovePlayer(e.UserName);
-                lobbyMessageRouter.RemovePlayer(e.UserName);
                 Players.RemoveAt(index);
                 CopyPlayerDataToUI();
                 UpdateDiscordPresence();
@@ -1112,6 +1132,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             _negotiator.RegenerateV3PlayerInfos();
             CopyPlayerDataToUI();
 
+            // The host's player options named this player before we saw them join
+            if (playersAwaitingJoin.Contains(pInfo.Name))
+                ApplyPlayerOptions(hostName, latestPlayerOptions);
+
             if (IsHost)
             {
                 if (e.User.IRCUser.Name != ProgramConstants.PLAYERNAME)
@@ -1141,13 +1165,14 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private void RemovePlayer(string playerName)
         {
+            lobbyMessageRouter.RemovePlayer(playerName);
+
             PlayerInfo pInfo = Players.Find(p => p.Name == playerName);
 
             if (pInfo == null)
                 return;
 
             _negotiator.RemovePlayer(playerName);
-            lobbyMessageRouter.RemovePlayer(playerName);
 
             Players.Remove(pInfo);
             CopyPlayerDataToUI();
@@ -1195,12 +1220,18 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             Logger.Log("CnCNetGameLobby_CTCPReceived");
 
-            var message = new LobbyMessage(LobbyMessageKind.Command, e.Message);
+            LobbyMessage message = LobbyMessageRouter.ParseIrcMessage(e.Message, out uint number);
 
-            // The router holds a message from a player whose lobby messages go over the links until
-            // their link messages sent before it are handled, and takes their switch messages.
-            if (!lobbyMessageRouter.OnIrcMessage(e.UserName, message, IsCarriedOverLinks(e.Message)))
+            if (message == null)
+            {
+                // Not numbered: it only comes over IRC
+                message = new LobbyMessage(LobbyMessageKind.Command, e.Message);
+            }
+            else if (!lobbyMessageRouter.OnIrcMessage(e.UserName, message.Kind, number))
+            {
+                // Already handled: it came over the sender's link first
                 return;
+            }
 
             HandleLobbyMessage(e.UserName, message);
         }
@@ -1210,10 +1241,12 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             if (message.Kind == LobbyMessageKind.Chat)
             {
-                ShowChatMessage(message is IrcChatMessage ircMessage
-                    ? ircMessage.ChatMessage
-                    : connectionManager.CreateChatMessage(channel, sender, channel.Users.Find(sender)?.IRCUser.Ident, message.Text));
+                // Blocked users are recognized by ident. A numbered chat message doesn't come with
+                // it, but the sender's earlier IRC messages have: those that set up their link.
+                string ident = connectionManager.UserList.FirstOrDefault(user => user.Name == sender)?.Ident
+                    ?? channel.Users.Find(sender)?.IRCUser.Ident;
 
+                channel.AddMessage(connectionManager.CreateChatMessage(channel, sender, ident, message.Text));
                 return;
             }
 
@@ -1231,38 +1264,18 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private void Channel_MessageAdded(object sender, IRCMessageEventArgs e)
         {
-            string senderName = e.Message.SenderName;
-
-            // Another player's chat keeps its place among their lobby messages, like their commands.
-            if (senderName != null && senderName != ProgramConstants.PLAYERNAME &&
-                !lobbyMessageRouter.OnIrcMessage(senderName, new IrcChatMessage(e.Message), carriedOverLinks: true))
-            {
-                return;
-            }
-
-            ShowChatMessage(e.Message);
-        }
-
-        private void ShowChatMessage(ChatMessage chatMessage)
-        {
-            if (cncnetUserData.IsIgnored(chatMessage.SenderIdent))
+            if (cncnetUserData.IsIgnored(e.Message.SenderIdent))
             {
                 lbChatMessages.AddMessage(new ChatMessage(Color.Silver,
-                    string.Format("Message blocked from {0}".L10N("Client:Main:MessageBlockedFromPlayer"), chatMessage.SenderName)));
+                    string.Format("Message blocked from {0}".L10N("Client:Main:MessageBlockedFromPlayer"), e.Message.SenderName)));
             }
             else
             {
-                lbChatMessages.AddMessage(chatMessage);
+                lbChatMessages.AddMessage(e.Message);
 
-                if (chatMessage.SenderName != null)
+                if (e.Message.SenderName != null)
                     sndMessageSound.Play();
             }
-        }
-
-        /// <summary>A chat message that arrived over IRC, kept whole while the lobby message router holds it.</summary>
-        private sealed class IrcChatMessage(ChatMessage chatMessage) : LobbyMessage(LobbyMessageKind.Chat, chatMessage.Message)
-        {
-            public ChatMessage ChatMessage { get; } = chatMessage;
         }
 
         /// <summary>
@@ -1462,92 +1475,94 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         }
 
         /// <summary>
-        /// Sends a lobby message to the other players: over their V3 links while every player can be
-        /// reached that way, otherwise to the channel over IRC.
+        /// Sends a lobby message to the other players. With dynamic tunnels it is numbered and goes
+        /// over the players' V3 links, and to the channel over IRC only for those it can't reach
+        /// that way. Otherwise it goes to the channel over IRC as it is.
         /// </summary>
         private void SendLobbyMessage(string message, QueuedMessageType messageType, int priority, bool replace = false)
         {
-            if (TrySendOverLinks(new LobbyMessage(LobbyMessageKind.Command, message)))
-                return;
-
-            if (IsOrderedIrcMessageQueued())
-                lastOrderedIrcMessage = channel.SendCTCPMessage(message, QueuedMessageType.SYSTEM_MESSAGE, ORDERED_IRC_MESSAGE_PRIORITY);
-            else
+            if (!NumbersLobbyMessages())
+            {
                 channel.SendCTCPMessage(message, messageType, priority, replace);
+                return;
+            }
+
+            // These types replace a queued message of their type in the IRC send queue, because
+            // the later message says everything the earlier one did. A numbered message only
+            // replaces a queued one with the same command.
+            bool replaces = replace || messageType is QueuedMessageType.GAME_PLAYERS_MESSAGE
+                or QueuedMessageType.GAME_SETTINGS_MESSAGE
+                or QueuedMessageType.GAME_PLAYERS_READY_STATUS_MESSAGE
+                or QueuedMessageType.GAME_GET_READY_MESSAGE
+                or QueuedMessageType.GAME_NOTIFICATION_MESSAGE
+                or QueuedMessageType.GAME_CHEATER_MESSAGE;
+
+            SendNumberedLobbyMessage(new NumberedLobbyMessage(LobbyMessageKind.Command, message, replaces ? message.Split(' ')[0] : null));
         }
 
         /// <summary>
-        /// Below every lobby message's priority, so a message with it is sent after the lobby
-        /// messages already in the IRC send queue, and after the earlier messages with it.
+        /// Whether this player's lobby messages are numbered. Once they are, they stay numbered when
+        /// the tunnel mode changes: a message that isn't numbered could be handled by the other
+        /// players before a numbered one sent earlier.
         /// </summary>
-        private const int ORDERED_IRC_MESSAGE_PRIORITY = -1;
+        private bool NumbersLobbyMessages()
+        {
+            if (_tunnelMode == TunnelMode.V3Dynamic)
+                numbersLobbyMessages = true;
 
-        /// <summary>
-        /// Whether a switch message of the lobby message router, or a lobby message that had to
-        /// follow one, is still waiting in the IRC send queue. A lobby message sent to the channel
-        /// then has to wait behind it: with its own priority it could be sent first, and the other
-        /// players would handle it before this player's link messages from before it.
-        /// </summary>
-        private bool IsOrderedIrcMessageQueued()
-            => lastOrderedIrcMessage != null && channel.IsMessageQueued(lastOrderedIrcMessage);
+            return numbersLobbyMessages;
+        }
 
-        /// <summary>
-        /// Sends a lobby message to the other players over their V3 links, if every player can be reached
-        /// that way. Returns false if not; send it over IRC then.
-        /// </summary>
-        private bool TrySendOverLinks(LobbyMessage message)
+        private void SendNumberedLobbyMessage(NumberedLobbyMessage message)
         {
             long now = V3Clock.NowMs;
 
             // A player who has just joined has no link yet: they must get this message over IRC.
             UpdateLobbyMessageRoute(now);
-
-            return lobbyMessageRouter.TrySend(message, now);
+            lobbyMessageRouter.Send(message, now);
         }
 
-        /// <summary>The lobby messages that always go over IRC, because they set up the links.</summary>
-        private static readonly string[] ircOnlyCommands =
-        [
-            TunnelNegotiationCommands.ChangeTunnelServer,
-            TunnelNegotiationCommands.NegotiationReport,
-            TunnelNegotiationCommands.RenegotiateAll,
-            TunnelTableExchange.IRC_COMMAND
-        ];
+        /// <summary>The priority of the numbered commands in the IRC send queue: all the same, so they are sent in the order of their numbers.</summary>
+        private const int NUMBERED_COMMAND_PRIORITY = 10;
 
-        private static bool IsCarriedOverLinks(string message)
-            => !ircOnlyCommands.Any(command => message == command || message.StartsWith(command + " ", StringComparison.Ordinal));
+        /// <summary>The same for the numbered chat messages: the priority of chat.</summary>
+        private const int NUMBERED_CHAT_PRIORITY = 0;
 
-        /// <summary>
-        /// A player's link went down while this player's lobby messages went over the links, so what
-        /// was sent to them over it may not have arrived. The host sends the lobby's state again.
-        /// </summary>
-        private void LobbyMessageRouter_LinkLost()
-        {
-            if (!IsHost || channel == null)
-                return;
-
-            BroadcastPlayerOptions();
-            BroadcastPlayerExtraOptions();
-            BroadcastGameOptions();
-            BroadcastGameLobbySettings();
-        }
-
-        /// <summary>
-        /// Every <see cref="LOBBY_ROUTE_UPDATE_INTERVAL_MS"/>: moves this player's lobby messages to the
-        /// links or back to IRC as the links require, and sends unacknowledged link messages again.
-        /// </summary>
-        private void LobbyRouteTimer_TimeElapsed(object sender, EventArgs e)
+        /// <summary>Puts a numbered lobby message in the IRC send queue for the channel.</summary>
+        private void SendNumberedIrcMessage(NumberedLobbyMessage message, uint number)
         {
             if (channel == null)
                 return;
 
-            long now = V3Clock.NowMs;
+            // Removed and added at the end, not replaced where it is: a message with a higher
+            // number must not be sent before one with a lower number.
+            if (message.ReplaceKey != null)
+            {
+                if (replaceableIrcMessages.TryGetValue(message.ReplaceKey, out NumberedLobbyMessage replaced))
+                    channel.RemoveQueuedMessage(replaced.QueuedMessage);
 
-            UpdateLobbyMessageRoute(now);
-            lobbyMessageRouter.Tick(now, _negotiator.IsLobbyLinkReady);
+                replaceableIrcMessages[message.ReplaceKey] = message;
+            }
+
+            // Both kinds as plain queue entries, which are sent in the order they were added
+            bool isChat = message.Kind == LobbyMessageKind.Chat;
+
+            message.QueuedMessage = channel.SendCTCPMessage(LobbyMessageRouter.FormatIrcMessage(message, number),
+                isChat ? QueuedMessageType.CHAT_MESSAGE : QueuedMessageType.SYSTEM_MESSAGE,
+                isChat ? NUMBERED_CHAT_PRIORITY : NUMBERED_COMMAND_PRIORITY);
         }
 
-        /// <summary>Moves this player's lobby messages to the links or back to IRC as the links of everyone in the channel require.</summary>
+        /// <summary>
+        /// Every <see cref="LOBBY_ROUTE_UPDATE_INTERVAL_MS"/>: opens and closes the lobby message
+        /// streams to the other players as their links require, and sends unacknowledged link
+        /// messages again.
+        /// </summary>
+        private void LobbyRouteTimer_TimeElapsed(object sender, EventArgs e)
+        {
+            if (channel != null)
+                UpdateLobbyMessageRoute(V3Clock.NowMs);
+        }
+
         private void UpdateLobbyMessageRoute(long now)
         {
             // Everyone in the channel, not only the players: someone there without a link, such
@@ -1560,14 +1575,27 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                     others.Add(user.IRCUser.Name);
             });
 
-            lobbyMessageRouter.UpdateRoute(others, _negotiator.IsLobbyLinkReady, now);
+            lobbyMessageRouter.Update(others, _negotiator.IsLobbyLinkReady, now);
         }
 
-        /// <summary>How often the lobby message route and retransmissions are checked.</summary>
+        /// <summary>How often the lobby message streams and retransmissions are checked.</summary>
         private const long LOBBY_ROUTE_UPDATE_INTERVAL_MS = 100;
 
+        /// <summary>A lobby message of this player that the lobby message router numbers.</summary>
+        private sealed class NumberedLobbyMessage(LobbyMessageKind kind, string text, string replaceKey) : LobbyMessage(kind, text)
+        {
+            /// <summary>
+            /// If not null: in the IRC send queue, the message takes the place of a queued one with
+            /// the same key, which says the same thing as of an earlier moment.
+            /// </summary>
+            public string ReplaceKey { get; } = replaceKey;
+
+            /// <summary>The message as it was put in the IRC send queue, if it was.</summary>
+            public QueuedMessage QueuedMessage { get; set; }
+        }
+
         /// <summary>
-        /// Sends the lobby message router's packets over the players' V3 links, and its switch
+        /// Sends the lobby message router's packets over the players' V3 links, and its numbered
         /// messages to the channel.
         /// </summary>
         private sealed class LobbyLinkTransport(CnCNetGameLobby lobby) : ILobbyLinkTransport
@@ -1576,11 +1604,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 => lobby._negotiator.SendLobbyPacket(playerName,
                     kind == LobbyPacketKind.Data ? TunnelPacketType.LobbyData : TunnelPacketType.LobbyAck, payload);
 
-            public void SendIrcMessage(string message)
-            {
-                if (lobby.channel != null)
-                    lobby.lastOrderedIrcMessage = lobby.channel.SendCTCPMessage(message, QueuedMessageType.SYSTEM_MESSAGE, ORDERED_IRC_MESSAGE_PRIORITY);
-            }
+            public void SendIrcMessage(LobbyMessage message, uint number)
+                => lobby.SendNumberedIrcMessage((NumberedLobbyMessage)message, number);
+
+            public bool IsIrcMessageQueued(LobbyMessage message)
+                => lobby.channel != null && lobby.channel.IsMessageQueued(((NumberedLobbyMessage)message).QueuedMessage);
         }
 
         void IV3NegotiationHost.OnPairPingUpdated(PlayerInfo player, int ping)
@@ -1819,6 +1847,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (sender != hostName)
                 return;
 
+            latestPlayerOptions = message;
+            playersAwaitingJoin.Clear();
+
             var savedPings = Players.ToDictionary(p => p.Name, p => p.Ping);
 
             // "PO" rebuilds the player list from scratch, so carry over locally tracked
@@ -1862,7 +1893,13 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                     // They've either left the channel or got kicked before the
                     // player options message reached us
                     // Also ignore a repeated name, since duplicate names make Players.ToDictionary throw
-                    if (channel.Users.Find(pName) == null || Players.Exists(p => p.Name == pName))
+                    bool isInChannel = channel.Users.Find(pName) != null;
+
+                    // Or they have joined, and this message came over a link before we heard of it
+                    if (!isInChannel)
+                        playersAwaitingJoin.Add(pName);
+
+                    if (!isInChannel || Players.Exists(p => p.Name == pName))
                     {
                         i += HUMAN_PLAYER_OPTIONS_LENGTH;
                         continue;
@@ -2154,12 +2191,6 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (!IsHost)
                 return;
 
-            BroadcastGameOptions();
-        }
-
-        /// <summary>Sends the game options to the other players.</summary>
-        private void BroadcastGameOptions()
-        {
             bool[] optionValues = new bool[CheckBoxes.Count];
             for (int i = 0; i < CheckBoxes.Count; i++)
                 optionValues[i] = CheckBoxes[i].Checked;
@@ -2395,11 +2426,6 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             bool newUseDynamic = mode == TunnelMode.V3Dynamic;
             var oldMode = _tunnelMode;
             _tunnelMode = mode;
-
-            // The links are about to be taken down: tell the other players now that this player's
-            // lobby messages go over IRC again, or they would hold those until the links time out.
-            if (oldMode == TunnelMode.V3Dynamic)
-                lobbyMessageRouter.LeaveLinks(V3Clock.NowMs);
 
             _negotiator.ApplyModeTransition(oldMode, mode);
 
@@ -2750,16 +2776,14 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         }
         protected override void SendChatMessage(string message)
         {
-            if (TrySendOverLinks(new LobbyMessage(LobbyMessageKind.Chat, Channel.FormatChatMessage(message, chatColor))))
+            if (!NumbersLobbyMessages())
             {
-                channel.AddMessage(new ChatMessage(ProgramConstants.PLAYERNAME, chatColor.XnaColor, DateTime.Now, message));
+                channel.SendChatMessage(message, chatColor);
                 return;
             }
 
-            if (IsOrderedIrcMessageQueued())
-                lastOrderedIrcMessage = channel.SendChatMessage(message, chatColor, ORDERED_IRC_MESSAGE_PRIORITY);
-            else
-                channel.SendChatMessage(message, chatColor);
+            channel.AddMessage(new ChatMessage(ProgramConstants.PLAYERNAME, chatColor.XnaColor, DateTime.Now, message));
+            SendNumberedLobbyMessage(new NumberedLobbyMessage(LobbyMessageKind.Chat, Channel.FormatChatMessage(message, chatColor), null));
         }
 
         #region Notifications

@@ -701,8 +701,7 @@ namespace DTAClient.Online
                                 string ctcpSender = prefix.Substring(0, noticeExclamIndex);
 
                                 // Record the sender's ident before the message is handled, because blocked users are recognized by ident
-                                if (channelName == ProgramConstants.PLAYERNAME)
-                                    connectionManager.OnUserIdentReceived(ctcpSender, GetIdentFromPrefix(prefix));
+                                connectionManager.OnUserIdentReceived(ctcpSender, GetIdentFromPrefix(prefix));
 
                                 connectionManager.OnCTCPParsed(channelName, ctcpSender, ctcpMessage);
 
@@ -1004,6 +1003,13 @@ namespace DTAClient.Online
         {
             lock (messageQueueLocker)
                 return MessageQueue.Contains(qm);
+        }
+
+        /// <summary>Takes a message out of the send queue, if it is still waiting there.</summary>
+        public void RemoveQueuedMessage(QueuedMessage qm)
+        {
+            lock (messageQueueLocker)
+                MessageQueue.Remove(qm);
         }
 
         public void QueueMessage(QueuedMessageType type, int priority, int delay, string message)
