@@ -264,12 +264,9 @@ public sealed class LobbyMessageRouter
 
         foreach (OutgoingStream stream in outgoingStreams.Values)
         {
-            // A peer that is done with the epoch doesn't wait for its end.
-            if (stream.ClosedByPeer)
-                continue;
-
             // Also over a link that is down: the peer waits for the end packet if the link comes
-            // back before the peer stops waiting for it.
+            // back before the peer stops waiting for it. And to a peer that already stopped
+            // waiting: the end packet shows the peer that we know.
             QueueDataPacket(stream, FLAG_END, [], nowMs);
             endingStreams.Add(stream);
         }

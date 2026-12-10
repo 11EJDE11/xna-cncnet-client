@@ -1831,8 +1831,8 @@ public sealed class V3PairLink
             }
             else if ((packetType is TunnelPacketType.LobbyData or TunnelPacketType.LobbyAck) && _state == LinkState.Connected)
             {
-                // As with a heartbeat: a lobby packet without this session is left over from an
-                // earlier attempt, or not from the player at all.
+                // A lobby packet without this session is left over from an earlier attempt, or
+                // sent by someone outside the game room, who can't know the session.
                 if (payload.Length < LOBBY_SESSION_SIZE ||
                     System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(payload.Span) != _session)
                 {
@@ -1864,8 +1864,8 @@ public sealed class V3PairLink
             if (_state != LinkState.Connected || _primary == null)
                 return false;
 
-            // The session goes first: only the two of us know it, so the peer can tell the packet
-            // is ours.
+            // The session goes first, so the peer can tell the packet belongs to this pair's
+            // current session.
             byte[] packet = new byte[LOBBY_SESSION_SIZE + payload.Length];
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(packet, _session);
             payload.CopyTo(packet, LOBBY_SESSION_SIZE);
