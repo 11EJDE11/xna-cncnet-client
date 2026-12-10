@@ -43,7 +43,7 @@ public class LobbyMessageRouterTests
             Name = name;
             this.lobby = lobby;
             Router = new LobbyMessageRouter(this);
-            Router.MessageReceived += (sender, message) => Handled.Add(sender + ":" + message);
+            Router.MessageReceived += (sender, message) => Handled.Add(sender + ":" + Describe(message));
             Router.LinkLost += () => LinkLostCount++;
         }
 
@@ -51,7 +51,7 @@ public class LobbyMessageRouterTests
 
         public LobbyMessageRouter Router { get; }
 
-        /// <summary>The lobby messages this player handled, as "sender:message".</summary>
+        /// <summary>The lobby messages this player handled, as "sender:message", chat as "sender:[chat] message".</summary>
         public List<string> Handled { get; } = new();
 
         public int LinkLostCount { get; private set; }
@@ -60,7 +60,7 @@ public class LobbyMessageRouterTests
         public List<(LobbyPacketKind Kind, byte[] Payload)> Packets { get; } = new();
 
         /// <summary>IRC messages sent to the channel, not yet delivered.</summary>
-        public List<string> Irc { get; } = new();
+        public List<LobbyMessage> Irc { get; } = new();
 
         public bool SendPacket(string playerName, LobbyPacketKind kind, byte[] payload)
         {
@@ -68,14 +68,22 @@ public class LobbyMessageRouterTests
             return true;
         }
 
-        public void SendIrcMessage(string message) => Irc.Add(message);
+        public void SendIrcMessage(string message) => Irc.Add(new LobbyMessage(LobbyMessageKind.Command, message));
 
-        /// <summary>Sends a lobby message the way the lobby does: over the links if it can, otherwise over IRC.</summary>
-        public void Send(string message)
+        /// <summary>Sends a lobby command the way the lobby does: over the links if it can, otherwise over IRC.</summary>
+        public void Send(string message) => Send(new LobbyMessage(LobbyMessageKind.Command, message));
+
+        /// <summary>Sends a chat message the way the lobby does.</summary>
+        public void SendChat(string message) => Send(new LobbyMessage(LobbyMessageKind.Chat, message));
+
+        private void Send(LobbyMessage message)
         {
             if (!Router.TrySend(message, lobby.Now))
                 Irc.Add(message);
         }
+
+        private static string Describe(LobbyMessage message)
+            => message.Kind == LobbyMessageKind.Chat ? "[chat] " + message.Text : message.Text;
 
         public void UpdateRoute(params string[] peers) => Router.UpdateRoute(peers, _ => lobby.Reachable, lobby.Now);
 
@@ -103,11 +111,11 @@ public class LobbyMessageRouterTests
             Irc.Clear();
 
             Endpoint other = lobby.Other(this);
-            foreach (string message in messages)
+            foreach (LobbyMessage message in messages)
             {
-                bool carriedOverLinks = !message.StartsWith("NEG", StringComparison.Ordinal);
+                bool carriedOverLinks = !message.Text.StartsWith("NEG", StringComparison.Ordinal);
                 if (other.Router.OnIrcMessage(Name, message, carriedOverLinks))
-                    other.Handled.Add(Name + ":" + message);
+                    other.Handled.Add(Name + ":" + Describe(message));
             }
         }
 
@@ -280,7 +288,7 @@ public class LobbyMessageRouterTests
         lobby.A.UpdateRoute("B");
         lobby.A.DeliverIrc();
 
-        lobby.A.Irc.Add("NEGRPT x");
+        lobby.A.SendIrcMessage("NEGRPT x");
         lobby.A.DeliverIrc();
 
         Assert.Equal(["A:NEGRPT x"], lobby.B.Handled);
@@ -328,8 +336,52 @@ public class LobbyMessageRouterTests
         Assert.Empty(lobby.A.Packets);
 
         // Their IRC messages are no longer held
-        lobby.A.Irc.Add("PO 2");
+        lobby.A.SendIrcMessage("PO 2");
         lobby.A.DeliverIrc();
         Assert.Equal(["A:PO 2"], lobby.B.Handled);
+    }
+
+    [Fact]
+    public void ChatKeepsItsOrderWithCommandsAcrossSwitches()
+    {
+        var lobby = new Lobby();
+
+        lobby.A.SendChat("before");
+        lobby.A.UpdateRoute("B");
+        lobby.A.SendChat("over links");
+        lobby.A.Send("R 1");
+        lobby.A.Settle();
+
+        // The links' messages wait for the switch message, which comes after the earlier IRC chat.
+        Assert.Empty(lobby.B.Handled);
+
+        lobby.A.DeliverIrc();
+        Assert.Equal(["A:[chat] before", "A:[chat] over links", "A:R 1"], lobby.B.Handled);
+
+        // A player joins: back to IRC. IRC chat that overtakes the end packet waits for it.
+        lobby.A.SendChat("last over links");
+        lobby.A.UpdateRoute("B", "C");
+        lobby.A.SendChat("over IRC");
+        lobby.A.DeliverIrc();
+
+        Assert.Equal(3, lobby.B.Handled.Count);
+
+        lobby.A.Settle();
+        Assert.Equal(["A:[chat] before", "A:[chat] over links", "A:R 1", "A:[chat] last over links", "A:[chat] over IRC"], lobby.B.Handled);
+    }
+
+    [Fact]
+    public void LongChatOverLinksStaysChat()
+    {
+        var lobby = new Lobby();
+
+        lobby.A.UpdateRoute("B");
+        lobby.A.DeliverIrc();
+
+        string text = new string('x', LobbyMessageRouter.MAX_FRAGMENT_BYTES * 2 + 5);
+        lobby.A.SendChat(text);
+        lobby.A.Settle();
+
+        Assert.Equal(["A:[chat] " + text], lobby.B.Handled);
     }
 }
