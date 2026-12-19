@@ -135,22 +135,49 @@ _(inherits [XNAPanel](#XNAPanel))_
 TextColor=196,196,196 ; color, defines text color for text block.
 ```
 
+#### [XNAListBox](https://github.com/Rampastring/Rampastring.XNAUI/blob/master/XNAControls/XNAListBox.cs)
+
+_(inherits [XNAPanel](#XNAPanel))_
+
+The client's chat boxes (`ChatListBox`), game lists (`GameListBox`) and player lists (`PlayerListBox`) are list boxes too and accept the same keys.
+
+```ini
+[SOMELISTBOX]                     ; XNAListBox
+FontIndex=0                       ; integer, the index of font loaded from font list.
+LineHeight=                       ; integer, the height of each row in pixels, at least `1`.
+                                  ;          Defaults to the height of the font.
+TextBorderDistance=3              ; integer, the distance between the left edge of the list box and the text, in pixels.
+EnableScrollbar=true              ; boolean, whether the list box has a scrollbar.
+DrawSelectionUnderScrollbar=false ; boolean, whether the highlight of the selected row is also drawn under the scrollbar.
+AllowMultiLineItems=true          ; boolean, whether rows that are too long for the list box wrap onto more lines.
+AllowRightClickUnselect=true      ; boolean, whether right-clicking the list box clears the selection.
+```
+
+The colors of list boxes are set for the whole theme, in the `[General]` section of `DTACnCNetClient.ini`: `ListBoxFocusColor` is the background color of the selected row, `AltUIColor` the text color of rows, `AltUIBackgroundColor` the background color of rows and `DisabledButtonColor` the text color of disabled rows. The scrollbar is drawn with `sbUpArrow.png`, `sbUpArrowHovered.png`, `sbDownArrow.png`, `sbDownArrowHovered.png`, `sbBackground.png`, `sbMiddle.png`, `sbThumbTop.png` and `sbThumbBottom.png`.
+
 #### [XNAMultiColumnListBox](https://github.com/Rampastring/Rampastring.XNAUI/blob/master/XNAControls/XNAMultiColumnListBox.cs)
 
 _(inherits [XNAPanel](#XNAPanel))_
 
+Every column of a multi-column list box is an [XNAListBox](#XNAListBox). The scrollbar belongs to the last column.
+
 ```ini
-[SOMEMULTICOLUMBLISTBOX]         ; XNAMultiColumnListBox
-FontIndex=0                      ; integer,        the index of font loaded from font list.
-DrawSelectionUnderScrollbar=yes  ; boolean,        enable/disable scroll bar, default value is `true`.
-ColumnWidthN=                    ; integer,        the default columns width in pixels. `N` is integer column index.
-HeaderHeight=                    ; integer,        the height of every column header in pixels, with the header text centered.
-                                 ;                 Defaults to the height of the tallest header.
-ColumnX=                         ; string:integer, the column definition. `string` is a column header text. 
-                                 ;                 `integer` is a column width in pixels. `X` is an any text.
-ListBoxYAttribute:Attrname=Value ; string,         allows setting list box attributes. `Attrname` is column attribute.
-                                 ;                 `Value` is column attribute value.
+[SOMEMULTICOLUMBLISTBOX]          ; XNAMultiColumnListBox
+FontIndex=0                       ; integer,        the index of font loaded from font list, for columns added after this key.
+LineHeight=                       ; integer,        the height of each row in pixels in every column, at least `1`.
+                                  ;                 Defaults to the height of the font.
+DrawSelectionUnderScrollbar=false ; boolean,        whether the highlight of the selected row is also drawn under the scrollbar.
+HeaderHeight=                     ; integer,        the height of every column header in pixels, with the header text centered.
+                                  ;                 Defaults to the height of the tallest header.
+ColumnX=                          ; string:integer, the column definition. `string` is a column header text. 
+                                  ;                 `integer` is a column width in pixels. `X` is an any text.
+ColumnWidthN=                     ; integer,        changes the width of a column in pixels. `N` is integer column index, starting from `0`.
+ListBoxNAttribute:Attrname=Value  ; string,         sets an [XNAListBox](#XNAListBox) key on one column. `N` is integer column index,
+                                  ;                 starting from `0`. `Attrname` is the key and `Value` is its value,
+                                  ;                 e.g. `ListBox0Attribute:TextBorderDistance=5`.
 ```
+
+Keys are read from top to bottom, so `ColumnWidthN` and `ListBoxNAttribute:Attrname` must come after the column has been added. Some list boxes have their columns added by the client after the INI has been read, like `lbMapList` in the game lobbies. On those, `ColumnX` adds extra columns in front of the client's own, and `ColumnWidthN` and `ListBoxNAttribute:Attrname` do nothing.
 
 #### [XNATrackbar](https://github.com/Rampastring/Rampastring.XNAUI/blob/master/XNAControls/XNATrackbar.cs)
 
