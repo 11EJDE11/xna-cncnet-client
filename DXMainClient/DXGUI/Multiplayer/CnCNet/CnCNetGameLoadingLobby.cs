@@ -424,7 +424,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             tunnelSelectionWindow.Open(description,
                 tunnelHandler.CurrentTunnel,
                 _tunnelMode,
-                allowLegacyTunnels: SGPlayers.Count <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT);
+                allowServerSelection: SGPlayers.Count <= ProgramConstants.LEGACY_MAX_PLAYER_COUNT);
         }
 
         private void TunnelSelectionWindow_TunnelSelected(object sender, TunnelSelectedEventArgs e)
@@ -722,10 +722,9 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
                 return;
             }
 
-            if ((_tunnelMode == TunnelMode.V2Legacy || tunnelHandler.CurrentTunnel?.Version == 2) &&
-                SGPlayers.Count > ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
+            if (_tunnelMode != TunnelMode.V3Dynamic && SGPlayers.Count > ProgramConstants.LEGACY_MAX_PLAYER_COUNT)
             {
-                ShowTunnelSelectionWindow(string.Format("V2 tunnels support at most {0} players. Pick a V3 tunnel mode:".L10N("Client:Main:V2TunnelPlayerLimitPickV3"),
+                ShowTunnelSelectionWindow(string.Format("Games of more than {0} players need dynamic V3 tunnels:".L10N("Client:Main:DynamicTunnelsNeededPick"),
                     ProgramConstants.LEGACY_MAX_PLAYER_COUNT));
                 return;
             }
