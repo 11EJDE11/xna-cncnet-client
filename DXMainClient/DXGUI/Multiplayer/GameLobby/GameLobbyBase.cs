@@ -1821,6 +1821,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                     freeColors.Remove(colorIndex);
             }
 
+            // Shared by players with a random color once no free colors remain
+            List<int> allowedColors = freeColors.ToList();
+
             foreach (PlayerInfo player in Players)
                 freeColors.Remove(player.ColorId - 1); // The first color is Random
 
@@ -1874,7 +1877,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
                 pHouseInfo.RandomizeSide(pInfo, SideCount, pseudoRandom, disallowedSides, RandomSelectors, RandomSelectorCount);
 
-                pHouseInfo.RandomizeColor(pInfo, freeColors, MPColors, pseudoRandom);
+                pHouseInfo.RandomizeColor(pInfo, freeColors, allowedColors, MPColors, pseudoRandom);
 
                 bool overrideGameRandomLocations = teamStartMappings.Any()
                     || GameModeMap.AllowedStartingLocations.Max() > GameModeMap.MaxPlayers; // non-sequential AllowedStartingLocations
@@ -2750,22 +2753,28 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             MapPreviewBox.UpdateStartingLocationTexts();
             UpdateMapPreviewBoxEnabledStatus();
 
-            // Applied without the option-change handling, which would run this method again;
-            // the host sends the options once the players are done.
+            // Only the host applies the player count. The others follow the values the host sends,
+            // because their player list can be behind the host's.
             bool forcedOptionChanged = false;
-            bool broadcastWasDisabled = disableGameOptionUpdateBroadcast;
-            disableGameOptionUpdateBroadcast = true;
 
-            foreach (GameLobbyCheckBox checkBox in CheckBoxes)
-                forcedOptionChanged |= checkBox.ApplyPlayerCount(Players.Count);
+            if (allowOptionsChange)
+            {
+                // Applied without the option-change handling, which would run this method again;
+                // the host sends the options once the players are done.
+                bool broadcastWasDisabled = disableGameOptionUpdateBroadcast;
+                disableGameOptionUpdateBroadcast = true;
 
-            disableGameOptionUpdateBroadcast = broadcastWasDisabled;
+                foreach (GameLobbyCheckBox checkBox in CheckBoxes)
+                    forcedOptionChanged |= checkBox.ApplyPlayerCount(Players.Count);
+
+                disableGameOptionUpdateBroadcast = broadcastWasDisabled;
+            }
 
             CheckDisallowedSides();
 
             PlayerUpdatingInProgress = false;
 
-            if (forcedOptionChanged && AllowPlayerOptionsChange())
+            if (forcedOptionChanged)
                 OnGameOptionChanged();
         }
 

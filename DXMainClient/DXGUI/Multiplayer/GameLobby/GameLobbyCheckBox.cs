@@ -109,6 +109,7 @@ public class GameLobbyCheckBox : GameSessionCheckBox
     /// <summary>
     /// Checks and locks the check box while the lobby has more human players than
     /// <see cref="ForcedAbovePlayers"/>, and gives back its earlier state when it no longer does.
+    /// Only for the player who sets the options; the others follow the values the host sends.
     /// </summary>
     /// <param name="playerCount">The number of human players in the lobby, spectators included.</param>
     /// <returns>Whether the check box's value changed.</returns>
@@ -136,7 +137,7 @@ public class GameLobbyCheckBox : GameSessionCheckBox
             IsForcedByPlayerCount = false;
             AllowChanges = allowChangesBeforeForce;
 
-            // Only the player who could change it gets their value back; the others follow the host.
+            // A check box that was locked, for example by the map, keeps the value it has
             if (allowChangesBeforeForce)
                 Checked = checkedBeforeForce;
         }

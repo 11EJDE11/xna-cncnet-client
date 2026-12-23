@@ -81,9 +81,10 @@ namespace DTAClient.Domain.Multiplayer
         /// </summary>
         /// <param name="pInfo">The PlayerInfo of the player.</param>
         /// <param name="freeColors">The list of available (un-used) colors.</param>
+        /// <param name="allowedColors">The list of colors a random color can be, used or not.</param>
         /// <param name="mpColors">The list of all multiplayer colors.</param>
         /// <param name="random">Random number generator.</param>
-        public void RandomizeColor(PlayerInfo pInfo, List<int> freeColors, 
+        public void RandomizeColor(PlayerInfo pInfo, List<int> freeColors, List<int> allowedColors,
             List<MultiplayerColor> mpColors, Random random)
         {
             if (pInfo.ColorId == 0)
@@ -94,7 +95,7 @@ namespace DTAClient.Domain.Multiplayer
                 {
                     // More players than colors: share a color rather than fail to start the game.
                     Logger.Log("Not enough colors are available for all players, so a color is shared.");
-                    ColorIndex = mpColors[random.Next(0, mpColors.Count)].GameColorIndex;
+                    ColorIndex = mpColors[allowedColors[random.Next(0, allowedColors.Count)]].GameColorIndex;
                     return;
                 }
 
