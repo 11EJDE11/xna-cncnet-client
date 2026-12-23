@@ -7,8 +7,6 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 
-using Rampastring.Tools;
-
 namespace DTAClient.Domain.Multiplayer.CnCNet;
 
 /// <summary>The kinds of lobby message. Each kind has its own numbers.</summary>
@@ -80,15 +78,16 @@ public interface ILobbyMessageTransport
 /// handled from that sender for its kind, and dropped otherwise, as a copy of a message that
 /// already came the other way.</para>
 ///
-/// <para>Over a link, a message is one data packet with the next sequence number of its stream.
-/// The receiver acknowledges every data packet with the next sequence number it expects, and the
-/// sender sends unacknowledged packets again with an increasing delay. A sender's streams have
-/// increasing ids; a receiver drops the packets of a stream older than the latest it has seen.</para>
+/// <para>Over a link, a message is split into fragments of at most <see cref="MAX_FRAGMENT_BYTES"/>
+/// bytes, each a data packet with the next sequence number of its stream. The receiver acknowledges
+/// every data packet with the next sequence number it expects, and the sender sends unacknowledged
+/// packets again with an increasing delay. A sender's streams have increasing ids; a receiver drops
+/// the packets of a stream older than the latest it has seen.</para>
 ///
 /// <para>Data packet: stream id (u16), sequence number (u32), flags (u8), message number (u32),
-/// message text (UTF-8). The flags say whether the message is chat, and whether the packet is a
-/// start packet, which carries no message. Acknowledgement: stream id (u16), next expected
-/// sequence number (u32). Little-endian.</para>
+/// fragment (UTF-8). The flags say whether the message is chat, whether the packet is a start
+/// packet, which carries no message, and whether the fragment is its message's last.
+/// Acknowledgement: stream id (u16), next expected sequence number (u32). Little-endian.</para>
 ///
 /// <para>IRC message: <c>LM number text</c> for a command, <c>LC number text</c> for chat.</para>
 ///
@@ -103,10 +102,13 @@ public sealed class LobbyMessageRouter
     public const string IRC_CHAT = "LC";
 
     /// <summary>
-    /// The longest lobby message that goes over a link, in bytes. Some tunnels drop packets over
-    /// 1024 bytes. Every lobby message is shorter: it has to fit in an IRC message too.
+    /// The longest fragment of a message in one data packet, in bytes. Some tunnels drop packets
+    /// over 1024 bytes, and the messages that list every player can be longer than that.
     /// </summary>
-    public const int MAX_MESSAGE_BYTES = 800;
+    public const int MAX_FRAGMENT_BYTES = 800;
+
+    /// <summary>The longest message accepted over a link, in bytes. A longer one is dropped.</summary>
+    public const int MAX_MESSAGE_BYTES = 16 * 1024;
 
     /// <summary>How long a player may leave a data packet unacknowledged before their stream is closed.</summary>
     public const long ACK_TIMEOUT_MS = 3000;
@@ -123,6 +125,7 @@ public sealed class LobbyMessageRouter
 
     private const byte FLAG_CHAT = 0x01;
     private const byte FLAG_START = 0x02;
+    private const byte FLAG_LAST_FRAGMENT = 0x04;
 
     private const int DATA_HEADER_SIZE = 11;
     private const int ACK_SIZE = 6;
@@ -242,16 +245,8 @@ public sealed class LobbyMessageRouter
     /// </summary>
     public void Send(LobbyMessage message, long nowMs)
     {
-        byte[]? payload = Encoding.UTF8.GetBytes(message.Text);
-
-        if (payload.Length > MAX_MESSAGE_BYTES)
-        {
-            Logger.Log($"LobbyMessageRouter: a lobby message of {payload.Length} bytes is too long for the links and only goes over IRC.");
-            payload = null;
-        }
-
         uint number = ++lastNumbers[(int)message.Kind];
-        var sentMessage = new SentMessage(nextSendIndex++, message, number, payload);
+        var sentMessage = new SentMessage(nextSendIndex++, message, number, Encoding.UTF8.GetBytes(message.Text));
 
         sentMessages.Add(sentMessage);
 
@@ -261,7 +256,7 @@ public sealed class LobbyMessageRouter
                 QueueMessage(peer, peer.Stream, sentMessage, nowMs);
         }
 
-        if (payload == null || peers.Count == 0 || peers.Values.Any(peer => peer.Stream == null || !peer.Stream.Acknowledged))
+        if (peers.Count == 0 || peers.Values.Any(peer => peer.Stream == null || !peer.Stream.Acknowledged))
             SendOverIrc(sentMessage);
     }
 
@@ -336,10 +331,15 @@ public sealed class LobbyMessageRouter
             if ((message.Flags & FLAG_START) != 0)
                 continue;
 
+            byte[]? text = stream.AddFragment(message);
+
+            if (text == null)
+                continue;
+
             var kind = (message.Flags & FLAG_CHAT) != 0 ? LobbyMessageKind.Chat : LobbyMessageKind.Command;
 
             if (state.TryHandle(kind, message.Number))
-                MessageReceived?.Invoke(sender, new LobbyMessage(kind, Encoding.UTF8.GetString(message.Text)));
+                MessageReceived?.Invoke(sender, new LobbyMessage(kind, Encoding.UTF8.GetString(text)));
         }
     }
 
@@ -394,8 +394,8 @@ public sealed class LobbyMessageRouter
     private void CloseStream(Peer peer, bool sendOverIrc)
     {
         List<SentMessage> unacknowledged = peer.Stream!.Unacknowledged
-            .Where(packet => packet.Message != null)
-            .Select(packet => packet.Message!)
+            .Where(packet => packet.Completes != null)
+            .Select(packet => packet.Completes!)
             .ToList();
 
         peer.Stream = null;
@@ -451,25 +451,31 @@ public sealed class LobbyMessageRouter
 
     private void QueueMessage(Peer peer, OutgoingStream stream, SentMessage sentMessage, long nowMs)
     {
-        if (sentMessage.Payload == null)
-            return;
-
+        byte[] text = sentMessage.Text;
         byte flags = sentMessage.Message.Kind == LobbyMessageKind.Chat ? FLAG_CHAT : (byte)0;
+        int start = 0;
 
         sentMessage.PendingStreams++;
-        QueuePacket(peer, stream, flags, sentMessage.Number, sentMessage.Payload, sentMessage, nowMs);
+
+        while (text.Length - start > MAX_FRAGMENT_BYTES)
+        {
+            QueuePacket(peer, stream, flags, sentMessage.Number, text.AsSpan(start, MAX_FRAGMENT_BYTES), null, nowMs);
+            start += MAX_FRAGMENT_BYTES;
+        }
+
+        QueuePacket(peer, stream, (byte)(flags | FLAG_LAST_FRAGMENT), sentMessage.Number, text.AsSpan(start), sentMessage, nowMs);
     }
 
-    private void QueuePacket(Peer peer, OutgoingStream stream, byte flags, uint number, byte[] text, SentMessage? message, long nowMs)
+    private void QueuePacket(Peer peer, OutgoingStream stream, byte flags, uint number, ReadOnlySpan<byte> fragment, SentMessage? completes, long nowMs)
     {
-        byte[] bytes = new byte[DATA_HEADER_SIZE + text.Length];
+        byte[] bytes = new byte[DATA_HEADER_SIZE + fragment.Length];
         BinaryPrimitives.WriteUInt16LittleEndian(bytes, stream.Id);
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(2), stream.NextSequence);
         bytes[6] = flags;
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(7), number);
-        text.CopyTo(bytes, DATA_HEADER_SIZE);
+        fragment.CopyTo(bytes.AsSpan(DATA_HEADER_SIZE));
 
-        stream.Unacknowledged.Add(new OutgoingPacket(stream.NextSequence, bytes, message, nowMs));
+        stream.Unacknowledged.Add(new OutgoingPacket(stream.NextSequence, bytes, completes, nowMs));
         stream.NextSequence++;
         transport.SendPacket(peer.Name, TunnelPacketType.LobbyData, bytes);
     }
@@ -497,10 +503,10 @@ public sealed class LobbyMessageRouter
 
         while (acknowledgedCount < stream.Unacknowledged.Count && stream.Unacknowledged[acknowledgedCount].Sequence < nextSequence)
         {
-            SentMessage? message = stream.Unacknowledged[acknowledgedCount].Message;
+            SentMessage? completes = stream.Unacknowledged[acknowledgedCount].Completes;
 
-            if (message != null)
-                message.PendingStreams--;
+            if (completes != null)
+                completes.PendingStreams--;
 
             acknowledgedCount++;
         }
@@ -552,14 +558,14 @@ public sealed class LobbyMessageRouter
         public List<OutgoingPacket> Unacknowledged { get; } = new();
     }
 
-    private sealed class OutgoingPacket(uint sequence, byte[] bytes, SentMessage? message, long nowMs)
+    private sealed class OutgoingPacket(uint sequence, byte[] bytes, SentMessage? completes, long nowMs)
     {
         public uint Sequence { get; } = sequence;
 
         public byte[] Bytes { get; } = bytes;
 
-        /// <summary>The message the packet carries. Null for a start packet.</summary>
-        public SentMessage? Message { get; } = message;
+        /// <summary>The message this packet carries the last fragment of, if any.</summary>
+        public SentMessage? Completes { get; } = completes;
 
         public long FirstSentMs { get; } = nowMs;
 
@@ -568,7 +574,7 @@ public sealed class LobbyMessageRouter
         public long RetryMs { get; set; } = FIRST_RETRY_MS;
     }
 
-    private sealed class SentMessage(ulong index, LobbyMessage message, uint number, byte[]? payload)
+    private sealed class SentMessage(ulong index, LobbyMessage message, uint number, byte[] text)
     {
         /// <summary>The message's place among all the messages this player has sent.</summary>
         public ulong Index { get; } = index;
@@ -577,10 +583,10 @@ public sealed class LobbyMessageRouter
 
         public uint Number { get; } = number;
 
-        /// <summary>The message's text as it goes over a link. Null if it is too long for that.</summary>
-        public byte[]? Payload { get; } = payload;
+        /// <summary>The message's text as it goes over a link, in fragments.</summary>
+        public byte[] Text { get; } = text;
 
-        /// <summary>How many players' streams carry the message without having acknowledged it.</summary>
+        /// <summary>How many players' streams carry the message without having acknowledged all of it.</summary>
         public int PendingStreams { get; set; }
 
         public bool SentOverIrc { get; set; }
@@ -620,14 +626,39 @@ public sealed class LobbyMessageRouter
 
         /// <summary>The packets that arrived before an earlier one, by sequence number.</summary>
         public Dictionary<uint, IncomingPacket> OutOfOrder { get; } = new();
+
+        private readonly List<byte> partialText = new();
+        private bool isTooLong;
+
+        /// <summary>
+        /// Adds the next fragment to the message it belongs to. Returns the message's text with
+        /// its last fragment, and null before that or if the message is too long.
+        /// </summary>
+        public byte[]? AddFragment(IncomingPacket packet)
+        {
+            isTooLong |= partialText.Count + packet.Fragment.Length > MAX_MESSAGE_BYTES;
+
+            if (!isTooLong)
+                partialText.AddRange(packet.Fragment);
+
+            if ((packet.Flags & FLAG_LAST_FRAGMENT) == 0)
+                return null;
+
+            byte[]? text = isTooLong ? null : partialText.ToArray();
+
+            partialText.Clear();
+            isTooLong = false;
+
+            return text;
+        }
     }
 
-    private sealed class IncomingPacket(byte flags, uint number, byte[] text)
+    private sealed class IncomingPacket(byte flags, uint number, byte[] fragment)
     {
         public byte Flags { get; } = flags;
 
         public uint Number { get; } = number;
 
-        public byte[] Text { get; } = text;
+        public byte[] Fragment { get; } = fragment;
     }
 }
