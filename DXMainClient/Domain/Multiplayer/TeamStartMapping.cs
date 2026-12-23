@@ -37,12 +37,18 @@ namespace DTAClient.Domain.Multiplayer
         public bool IsBlock => Team == NO_PLAYER;
 
         /// <summary>
-        /// Write these out in a delimited list.
+        /// Write these out in a delimited list, in which the place of a team is its starting location.
+        /// Starting locations without a mapping are left empty.
         /// </summary>
         /// <param name="teamStartMappings"></param>
         /// <returns></returns>
         public static string ToListString(List<TeamStartMapping> teamStartMappings)
-            => string.Join(LIST_SEPARATOR.ToString(), teamStartMappings.Select(mapping => mapping.Team));
+        {
+            int lastStart = teamStartMappings.Select(mapping => mapping.Start).DefaultIfEmpty(0).Max();
+
+            return string.Join(LIST_SEPARATOR.ToString(), Enumerable.Range(1, lastStart)
+                .Select(start => teamStartMappings.Find(mapping => mapping.Start == start)?.Team));
+        }
 
         /// <summary>
         /// This parses a list of <see cref="TeamStartMapping"/> classes that were written out as a list
