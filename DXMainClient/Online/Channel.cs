@@ -310,8 +310,11 @@ namespace DTAClient.Online
 
             // A message too long for one IRC line is split into chunks. The chunks are queued as
             // one message, so they are sent together and a newer message of the same type
-            // replaces all of them.
-            IReadOnlyList<string> chunks = CtcpChunking.Split(message, nextCtcpMessageId);
+            // replaces all of them. Without support for more than eight players, messages are sent
+            // as they always were, for clients that don't know chunks.
+            IReadOnlyList<string> chunks = ClientConfiguration.Instance.MaxPlayerCount > ProgramConstants.LEGACY_MAX_PLAYER_COUNT
+                ? CtcpChunking.Split(message, nextCtcpMessageId)
+                : [message];
 
             if (chunks.Count > 1)
                 nextCtcpMessageId = (nextCtcpMessageId + 1) % CtcpChunking.MESSAGE_ID_LIMIT;
